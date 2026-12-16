@@ -1,11 +1,9 @@
 add_executable(vanillafixes_launcher WIN32
 	"main.c"
-	"cmdline.c"
 	"selftest.c"
 
 	"${CMAKE_SOURCE_DIR}/src/loader.c"
 	"${CMAKE_SOURCE_DIR}/src/os.c"
-	"${CMAKE_SOURCE_DIR}/src/textfile.c"
 
 	"launcher.rc")
 
@@ -16,7 +14,7 @@ if(CMAKE_C_COMPILER_ID STREQUAL "MSVC")
 	set_target_properties(vanillafixes_launcher PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded")
 	target_link_options(vanillafixes_launcher PRIVATE "/MANIFEST:NO")
 else()
-	target_compile_options(vanillafixes_launcher PRIVATE "-Wall" "-Wno-unused-variable" "-municode" "-fno-strict-aliasing")
+	target_compile_options(vanillafixes_launcher PRIVATE "-Wall" "-municode" "-fno-strict-aliasing")
 	target_link_options(vanillafixes_launcher PRIVATE "-static-libgcc" "-municode")
 
 	if(NOT CMAKE_BUILD_TYPE STREQUAL "Debug")

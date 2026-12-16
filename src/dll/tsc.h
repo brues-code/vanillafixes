@@ -2,5 +2,14 @@
 
 #include <windows.h>
 
-// Calibrate frequency of the processor's timestamp counter
-DWORD64 CalibrateTSC();
+// The performance counter and the processor's timestamp counter, read at the same moment
+typedef struct {
+	LONGLONG qpc;
+	LONGLONG tsc;
+} VF_TIME_SAMPLE;
+
+VF_TIME_SAMPLE TimeSample(void);
+
+// The timestamp counter's ticks per second, measured from pStart until now.
+// Waits first if fewer than minMilliseconds have passed, because the error shrinks with the interval.
+LONGLONG TimeCalibrate(const VF_TIME_SAMPLE* pStart, DWORD minMilliseconds);

@@ -1,50 +1,46 @@
 # VanillaFixes
 
-A client modification for World of Warcraft 1.6.1-1.12.1 to eliminate stutter and animation lag.
-
-**Download and installation instructions here:** [Releases](https://github.com/hannesmann/vanillafixes/releases)
+A client modification for World of Warcraft 1.12.1 (build 5875) that removes stutter and animation lag.
 
 ![Comparison](docs/comparison.png)
 
-## Compatibility with other mods
+## The problem
 
-#### Other client mods (nampower, etc)
+The game reads its clock from `GetTickCount`, which Windows updates 64 times per second. Everything that moves advances in steps of 15.6 ms. The client can switch to the processor's timestamp counter, which is accurate to a fraction of a microsecond, but it refuses to on any processor with more than one core. That decision was right in 2004 and wrong on every PC made since 2007.
 
-The VanillaFixes launcher has basic support for loading additional DLLs. Add the file to `dlls.txt` and it will be loaded if it can be found in the game directory or at an absolute path. VanillaFixes will show a [reminder](https://raw.githubusercontent.com/hannesmann/vanillafixes/main/docs/messagebox-dlls.png) when the list of active DLLs has changed.
+VanillaFixes makes the switch for it. It measures the counter's rate at startup, points the game's clock at it, and is gone from memory before the login screen appears. Details are in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
-#### EXE patches (FoV changers, large address patchers, etc)
+## Installation
 
-The VanillaFixes launcher can run the game from a non-standard executable (such as `WoW_tweaked.exe` or `WoWFoV.exe`). There are two ways to accomplish this:
+Extract `VanillaFixes.exe` and `VfPatcher.dll` into the game directory and start the game with `VanillaFixes.exe`.
 
-* Drag and drop the executable over the VanillaFixes launcher.
-* Create a shortcut to VanillaFixes and add the name of the executable to the end of the "Target" field in "Properties". [Image](https://raw.githubusercontent.com/hannesmann/vanillafixes/main/docs/shortcut.png)
+Your processor must have an invariant timestamp counter. Every Intel and AMD processor since about 2007 does; the launcher checks and tells you if not.
 
-#### DLL injectors and launchers
+## Other mods
 
-These will only work if they load `VfPatcher.dll` before the game process starts (i.e. if the game launches in a suspended state). Injecting at the login screen won't work.
+**DLLs** (nampower, ClassicAPI, SuperWoW, UnitXP and others): list them in `dlls.txt` next to `VanillaFixes.exe`, one path per line, in the order they should load. Relative paths start in that directory. Lines starting with `#` are ignored, and so are files that do not exist. The launcher shows the list once and again whenever it changes.
 
-The included launcher is intended to be easy to use and transparent to the user. It should "just work" for the most common cases. For a configurable alternative that works with VanillaFixes and supports multiple game versions, try [wowreeb](https://github.com/namreeb/wowreeb).
+A DLL can export `DWORD Load(void)`. VanillaFixes calls it on the game's main thread after every DLL in the list has loaded, outside the loader lock. A nonzero return is shown as an error.
+
+**Patched executables** (`WoW_tweaked.exe`, FoV patchers): give the file as the first argument, either in a shortcut's target or by dropping it onto `VanillaFixes.exe`. Every other argument is passed to the game unchanged.
+
+```
+VanillaFixes.exe WoW_tweaked.exe -console
+```
+
+**Other launchers** can load `VfPatcher.dll` themselves, as [wowreeb](https://github.com/namreeb/wowreeb) does. It must be loaded into a suspended process, before the game runs; it refuses to load otherwise.
 
 ## Will I get banned for using VanillaFixes?
 
-As always, you should use tools like these **at your own risk**, but no evidence has been found that VanillaFixes could conflict with the game's anticheat.
+Use tools like this **at your own risk**. That said, VanillaFixes does not modify the game files, does not hook any Windows functions, and leaves no code of its own in the process: every byte it changes in the game is restored before the login screen, and the DLL is unloaded. What remains is the game's own clock running on a different counter, which is a mode the client itself supports. Warden's timing check passes ([test on VMaNGOS](docs/vmangos-timing-check.png)).
 
-VanillaFixes does not modify the game executable, permanently modify any game code, hook any Windows API functions or keep running in the background during gameplay. As soon as you see the login screen it has already been unloaded.
+## Building
 
-During startup VanillaFixes will modify timing variables in memory to force the game to use a high precision timer. Warden has a check to verify that time functions in the game are behaving as expected (to detect speedhacks, etc). VanillaFixes does not interfere with this check ([test on VMaNGOS](https://raw.githubusercontent.com/hannesmann/vanillafixes/main/docs/vmangos-timing-check.png)).
-
-## Compiling
-
-VanillaFixes can be built with MSVC or MinGW. A recent version of the Windows SDK (10.0.22000.0+) and [CMake](https://cmake.org) is required. Ninja (https://ninja-build.org) or Visual Studio can be used to build the project.
-
-To build with Ninja, open the x86 VS Native Tools command prompt and run the following commands in the project directory:
+MSVC or MinGW, CMake 3.16+, Ninja or Visual Studio. No other dependencies.
 
 ```
-git submodule update --init
-
-mkdir build
-cd build
-
-cmake -G Ninja ..
-ninja
+cmake -G Ninja -B build
+cmake --build build
 ```
+
+Run this in a 32-bit developer command prompt (`vcvars32.bat`). The files are written to `bin`.

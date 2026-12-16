@@ -1,153 +1,217 @@
 #include <windows.h>
 #include <shlwapi.h>
-#include <stdlib.h>
 
-#ifndef _MSC_VER
+#ifdef _MSC_VER
+#include <intrin.h>
+#else
 #include <cpuid.h>
 #endif
-
-#include "macros.h"
 
 #include "loader.h"
 #include "os.h"
 
-#include "cmdline.h"
 #include "selftest.h"
 
-int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine, int nCmdShow) {
-	// Dialog boxes should be scaled to system DPI
+// VanillaFixes.exe [game.exe] [arguments for the game]
+//
+// Starts the game suspended, loads VfPatcher.dll and the DLLs in dlls.txt into it, and lets it run. The first argument is the
+// game executable if it ends with ".exe"; otherwise WoW.exe next to the launcher. Everything else goes to the game as it is.
+
+// How long a DLL may take to load. Security software can stall remote threads for a long time.
+#define LOAD_TIMEOUT_MS 30000
+
+// The timestamp counter must tick at a constant rate (CPUID 0x80000007, EDX bit 8)
+static BOOL HasInvariantTSC(void) {
+	unsigned int info[4] = {0};
+#ifdef _MSC_VER
+	__cpuid((int*)info, 0x80000000);
+	if(info[0] < 0x80000007) {
+		return FALSE;
+	}
+	__cpuid((int*)info, 0x80000007);
+#else
+	__get_cpuid(0x80000007, &info[0], &info[1], &info[2], &info[3]);
+#endif
+	return (info[3] & (1 << 8)) != 0;
+}
+
+// Load a DLL into the suspended game. On failure the game is terminated and the message names the file.
+static BOOL InjectDLL(HANDLE hProcess, LPCWSTR pPath, LPCWSTR pAdvice) {
+	LPCWSTR pName = PathFindFileName(pPath);
+	// kernel32.dll is at the same address in every 32-bit process
+	LPTHREAD_START_ROUTINE pLoadLibrary = (LPTHREAD_START_ROUTINE)GetProcAddress(GetModuleHandle(L"kernel32"), "LoadLibraryW");
+	SIZE_T size = (lstrlen(pPath) + 1) * sizeof(WCHAR);
+
+	HANDLE hThread = NULL;
+	LPVOID pRemotePath = VirtualAllocEx(hProcess, NULL, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+	if(pRemotePath && WriteProcessMemory(hProcess, pRemotePath, pPath, size, NULL)) {
+		hThread = CreateRemoteThread(hProcess, NULL, 0, pLoadLibrary, pRemotePath, 0, NULL);
+	}
+	if(!hThread) {
+		LPWSTR pError = GetLastErrorMessage();
+		TerminateProcess(hProcess, 1);
+		MessageBoxF(MB_ICONERROR,
+			L"%ls could not be loaded because the game process could not be accessed: %ls\r\n"
+			L"Antivirus software can cause this.", pName, pError);
+		LocalFree(pError);
+		return FALSE;
+	}
+
+	// LoadLibraryW's return value is the thread's exit code: the module handle, or 0
+	DWORD hModule = 0;
+	BOOL finished = WaitForSingleObject(hThread, LOAD_TIMEOUT_MS) == WAIT_OBJECT_0;
+	if(finished) {
+		GetExitCodeThread(hThread, &hModule);
+		// Only now is the path no longer in use
+		VirtualFreeEx(hProcess, pRemotePath, 0, MEM_RELEASE);
+	}
+	CloseHandle(hThread);
+
+	if(!hModule) {
+		TerminateProcess(hProcess, 1);
+		MessageBoxF(MB_ICONERROR, finished ? L"%ls could not be loaded.\r\n\r\n%ls" : L"%ls took too long to load.\r\n\r\n%ls",
+			pName, pAdvice);
+		return FALSE;
+	}
+	return TRUE;
+}
+
+// Ask once per change of dlls.txt whether its DLLs may be loaded
+static BOOL ConfirmList(const VF_DLL_LIST* pList) {
+	if(!pList || pList->count == 0 || LoaderIsListAccepted(pList)) {
+		return TRUE;
+	}
+
+	LPWSTR pText = LoaderListText(pList, FALSE);
+	int button = MessageBoxF(MB_OKCANCEL | MB_ICONEXCLAMATION,
+		L"VanillaFixes will load additional DLLs listed in dlls.txt:\r\n"
+		L"%ls\r\n\r\n"
+		L"If you don't agree, press Cancel. This reminder will be shown when the list of files has changed.", pText);
+	LocalFree(pText);
+
+	if(button != IDOK) {
+		return FALSE;
+	}
+	LoaderAcceptList(pList);
+	return TRUE;
+}
+
+int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pArgs, int nCmdShow) {
+	WCHAR launcherPath[MAX_PATH];
+	WCHAR directory[MAX_PATH];
+	GetModuleFileName(NULL, launcherPath, MAX_PATH);
+	lstrcpy(directory, launcherPath);
+	PathRemoveFileSpec(directory);
+
+	// The game's arguments, exactly as typed. The first word of the command line is this program.
+	LPWSTR pGameArgs = PathGetArgs(GetCommandLine());
+	if(StrCmpI(pGameArgs, VF_SELFTEST_ARG) == 0) {
+		return SelfTestMain(directory);
+	}
+
 	EnableDPIAwareness();
 
-	// Gather CPU info
-	unsigned int cpuInfo[4] = {0};
-#ifdef _MSC_VER
-	__cpuid(cpuInfo, 0x80000007);
-#else
-	__get_cpuid(0x80000007, &cpuInfo[0], &cpuInfo[1], &cpuInfo[2], &cpuInfo[3]);
-#endif
-
-	// Check if the CPU supports the "Invariant TSC" feature
-	AssertMessageBoxF(cpuInfo[3] & (1 << 8),
-		L"Your processor does not support the \"Invariant TSC\" feature.\r\n\r\n"
-		L"VanillaFixes can only work reliably on modern (2007+) Intel and AMD processors."
-	);
-
-	LPWSTR pWowDirectory = malloc(MAX_PATH * sizeof(WCHAR));
-	GetModuleFileName(NULL, pWowDirectory, MAX_PATH);
-	// Check if the buffer was large enough
-	AssertMessageBoxF(GetLastError() != ERROR_INSUFFICIENT_BUFFER, L"GetLastError() == ERROR_INSUFFICIENT_BUFFER");
-	// Remove the file name from the directory path
-	PathRemoveFileSpec(pWowDirectory);
-
-	LPWSTR pWowExePath = malloc(MAX_PATH * sizeof(WCHAR));
-	PathCombine(pWowExePath, pWowDirectory, L"WoW.exe");
-
-	VF_CMDLINE_PARSE_DATA cmdLineData = {0};
-	cmdLineData.pWowExePath = pWowExePath;
-	CmdLineParse(__argc, __wargv, &cmdLineData);
-
-	// Check to see if self-test should run
-	if(cmdLineData.isSelfTestExecutable) {
-		return SelfTestMain(hInstance, hPrevInstance, pCmdLine, nCmdShow);
+	if(!HasInvariantTSC()) {
+		MessageBoxF(MB_ICONERROR,
+			L"Your processor does not support the \"Invariant TSC\" feature.\r\n\r\n"
+			L"VanillaFixes can only work reliably on modern (2007+) Intel and AMD processors.");
+		return 1;
 	}
 
-	LPWSTR pPatcherPath = malloc(MAX_PATH * sizeof(WCHAR));
-	PathCombine(pPatcherPath, pWowDirectory, L"VfPatcher.dll");
-	LPWSTR pConfigPath = malloc(MAX_PATH * sizeof(WCHAR));
-	PathCombine(pConfigPath, pWowDirectory, L"dlls.txt");
-
-	// Check if the necessary files exist
-	AssertMessageBoxF(GetFileAttributes(pWowExePath) != INVALID_FILE_ATTRIBUTES,
-		L"WoW.exe not found. Extract VanillaFixes into the same directory as the game.");
-	AssertMessageBoxF(GetFileAttributes(pPatcherPath) != INVALID_FILE_ATTRIBUTES,
-		L"VfPatcher.dll not found. Extract all files into the game directory.");
-
-	// Check to see if additional DLLs should be loaded
-	VF_DLL_LIST_PARSE_DATA dllListData = {0};
-	LoaderParseConfig(pWowDirectory, pConfigPath, &dllListData);
-
-	// If there are additional DLLs, and the list has been modified since last launch, show a message box
-	if(dllListData.nAdditionalDLLs && dllListData.listModified) {
-		LPCWSTR pFormat =
-			L"VanillaFixes will load additional DLLs listed in dlls.txt:\r\n"
-			L"%ls\r\n\r\n"
-			L"If you don't agree, press Cancel. "
-			L"This reminder will be shown when the list of files has changed.";
-		LPWSTR pArg = LoaderListText(pWowDirectory, &dllListData);
-
-		// Format message for the user showing the list of additional DLLs
-		int chars = wcslen(pFormat) + wcslen(pArg) + 1;
-		LPWSTR pMessage = malloc(chars * sizeof(WCHAR));
-		swprintf(pMessage, chars, pFormat, pArg);
-
-		int result = MessageBox(NULL, pMessage, L"VanillaFixes", MB_OKCANCEL | MB_ICONEXCLAMATION);
-		if(result != IDOK) {
-			return result;
+	// An executable as the first argument replaces WoW.exe
+	WCHAR gamePath[MAX_PATH];
+	WCHAR firstArg[MAX_PATH];
+	lstrcpyn(firstArg, pGameArgs, MAX_PATH);
+	PathRemoveArgs(firstArg);
+	PathUnquoteSpaces(firstArg);
+	if(StrCmpI(PathFindExtension(firstArg), L".exe") == 0) {
+		if(PathIsRelative(firstArg)) {
+			PathCombine(gamePath, directory, firstArg);
 		}
+		else {
+			lstrcpy(gamePath, firstArg);
+		}
+		pGameArgs = PathGetArgs(pGameArgs);
+	}
+	else {
+		PathCombine(gamePath, directory, L"WoW.exe");
 	}
 
-	STARTUPINFO startupInfo = {0};
-	PROCESS_INFORMATION processInfo = {0};
+	WCHAR patcherPath[MAX_PATH];
+	PathCombine(patcherPath, directory, L"VfPatcher.dll");
 
-	startupInfo.cb = sizeof(startupInfo);
-	// Pass shortcut properties to WoW executable
-	startupInfo.wShowWindow = nCmdShow;
+	if(!PathFileExists(gamePath)) {
+		MessageBoxF(MB_ICONERROR, L"%ls was not found. Extract VanillaFixes into the game directory.", PathFindFileName(gamePath));
+		return 1;
+	}
+	if(!PathFileExists(patcherPath)) {
+		MessageBoxF(MB_ICONERROR, L"VfPatcher.dll was not found. Extract all files of VanillaFixes into the game directory.");
+		return 1;
+	}
+
+	VF_DLL_LIST* pList = LoaderReadList(directory);
+	if(!ConfirmList(pList)) {
+		return 1;
+	}
+
+	// "<game> <arguments>", the game quoted
+	WCHAR cmdLine[32768];
+	wsprintf(cmdLine, L"\"%ls\"%ls%ls", gamePath, *pGameArgs ? L" " : L"", pGameArgs);
+
+	// Shortcut settings such as "Run: Maximized" are meant for the game
+	STARTUPINFO startupInfo = { sizeof(startupInfo) };
 	startupInfo.dwFlags = STARTF_USESHOWWINDOW;
+	startupInfo.wShowWindow = (WORD)nCmdShow;
 
-	// Prepare command line arguments for WoW
-	LPWSTR pWowCmdLine = CmdLineFormat(&cmdLineData);
+	// Suspended, so that VfPatcher.dll sees the game before it has run a single instruction
+	PROCESS_INFORMATION game;
+	if(!CreateProcess(gamePath, cmdLine, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &startupInfo, &game)) {
+		LPWSTR pError = GetLastErrorMessage();
+		MessageBoxF(MB_ICONERROR,
+			L"%ls could not be started: %ls\r\n"
+			L"This can happen if compatibility mode or \"Run as administrator\" is enabled for the file.",
+			PathFindFileName(gamePath), pError);
+		LocalFree(pError);
+		return 1;
+	}
 
-	// Create the game process in a suspended state to ensure VanillaFixes can hook functions early
-	DWORD flags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT;
-	BOOL processCreated =
-		CreateProcess(NULL, pWowCmdLine, NULL, NULL, FALSE, flags, NULL, NULL, &startupInfo, &processInfo);
-	AssertMessageBoxF(processCreated,
-		L"Error creating process: %ls\r\n"
-		L"This issue can occur if you have enabled compatibility mode on the WoW executable.",
-		GetLastErrorMessage());
+	// VfPatcher.dll first: it must be present while the other DLLs initialize. Then dlls.txt in order, one at a time.
+	BOOL loaded = InjectDLL(game.hProcess, patcherPath, L"Make sure you have a 1.12.1 game client (build 5875).");
+	for(int i = 0; loaded && pList && i < pList->count; i++) {
+		loaded = InjectDLL(game.hProcess, pList->paths[i],
+			L"The file may be damaged, made for another version of the game, or need something that is not installed, such as "
+			L"the x86 Visual C++ Redistributable. Remove it from dlls.txt to start the game without it.");
+	}
+	LocalFree(pList);
+	if(!loaded) {
+		return 1;
+	}
 
-	// Load the VanillaFixes DLL first (init is done in DLL_PROCESS_ATTACH)
-	int injectError = RemoteLoadLibrary(pPatcherPath, processInfo.hProcess);
-	if(dllListData.nAdditionalDLLs) {
-		// Load mods in the order specified in dlls.txt (init is done in DLL_PROCESS_ATTACH or by exporting a Load function)
-		for(int i = 0; i < dllListData.nAdditionalDLLs; i++) {
-			injectError = injectError || RemoteLoadLibrary(dllListData.pAdditionalDLLs[i], processInfo.hProcess);
+	ResumeThread(game.hThread);
+
+	// With DXVK (d3d9.dll next to the launcher), check that it works while the game is still loading
+	WCHAR d3d9Path[MAX_PATH];
+	PathCombine(d3d9Path, directory, L"d3d9.dll");
+	if(PathFileExists(d3d9Path)) {
+		VF_SELFTEST_RESULT result = RunSelfTest(launcherPath, directory);
+		if(result != VF_SELFTEST_SUCCESS) {
+			// Hold the game so it cannot crash while the user reads this
+			SuspendThread(game.hThread);
+			int button = MessageBoxF(MB_YESNO | MB_DEFBUTTON2 | MB_ICONERROR,
+				L"DXVK self-test failed: %ls (0x%lX). The game will probably crash.\r\n\r\n"
+				L"This is usually caused by missing Vulkan 1.3 support. Update your graphics drivers, or remove d3d9.dll to run "
+				L"the game without DXVK. The DXVK log \"VanillaFixes_d3d9.log\" may have more information.\r\n\r\n"
+				L"Continue anyway?", SelfTestResultText(result), (DWORD)result);
+			if(button == IDYES) {
+				ResumeThread(game.hThread);
+			}
+			else {
+				TerminateProcess(game.hProcess, 1);
+			}
 		}
 	}
 
-	// If there were any errors loading DLLs into the game process, cancel launch
-	if(injectError) {
-		TerminateProcess(processInfo.hProcess, 0);
-		return injectError;
-	}
-
-	// Resume the WoW process
-	ResumeThread(processInfo.hThread);
-
-	// Close process handles once they're no longer needed
-	CloseHandle(processInfo.hProcess);
-	CloseHandle(processInfo.hThread);
-
-	// Persist DLL list changes to silence the reminder
-	LoaderUpdateCacheState(pConfigPath, &dllListData);
-
-	// Run a DXVK self-test to inform the user of errors due to missing Vulkan support or missing drivers
-	VF_SELFTEST_RESULT selfTestResult = RunSelfTest(pWowDirectory);
-	LPCWSTR pFailReason = TestResultToStr(selfTestResult);
-
-	// Ignore the result if the process creation failed or system D3D9 is in use
-	BOOL ignoreResult = selfTestResult == VF_SELFTEST_SUCCESS ||
-		selfTestResult == VF_SELFTEST_FAIL_REASON_CREATEPROCESS ||
-		selfTestResult == VF_SELFTEST_FAIL_REASON_STILL_ACTIVE ||
-		selfTestResult == VF_SELFTEST_FAIL_REASON_SYSTEM_D3D9;
-	AssertMessageBoxF(ignoreResult,
-		L"DXVK self-test failed (%ls). The game will now crash.\r\n\r\n"
-		L"This is likely caused by missing Vulkan 1.3 support. "
-		L"The DXVK log file \"VanillaFixes_d3d9.log\" may have more information.\r\n\r\n"
-		L"If you have an older GPU (R9 200/300, GTX 700), remove \"d3d9.dll\" to use VanillaFixes without DXVK. "
-		L"Otherwise, try updating your drivers to the latest version.",
-		pFailReason);
-
-	// End the process normally
+	CloseHandle(game.hProcess);
+	CloseHandle(game.hThread);
 	return 0;
 }

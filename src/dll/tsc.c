@@ -1,53 +1,49 @@
 #include <windows.h>
 #include <intrin.h>
-#include <math.h>
-#include <processthreadsapi.h>
-#include <intrin.h>
 
 #include "tsc.h"
 
-static inline void TimeSample(PLARGE_INTEGER pQpc, PDWORD64 pTsc) {
-	// Try to request a new timeslice before sampling timestamp counters
-	Sleep(0);
-
-	QueryPerformanceCounter(pQpc);
-	*pTsc = __rdtsc();
-
-	// Wait for QPC and RDTSC to finish
+static LONGLONG ReadTSC(void) {
+	// Keep the processor from moving RDTSC past the instructions around it
 	_mm_lfence();
+	LONGLONG tsc = (LONGLONG)__rdtsc();
+	_mm_lfence();
+	return tsc;
 }
 
-DWORD64 CalibrateTSC() {
-	int oldPriority = GetThreadPriority(GetCurrentThread());
-	// Pin on current core and run with high priority
-	SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
-	SetThreadAffinityMask(GetCurrentThread(), 1 << (GetCurrentProcessorNumber()));
+VF_TIME_SAMPLE TimeSample(void) {
+	VF_TIME_SAMPLE best = {0};
+	LONGLONG bestLatency = MAXLONGLONG;
 
-	// Obtain a baseline time for comparison
-	LARGE_INTEGER baselineQpc;
-	DWORD64 baselineTsc;
-	TimeSample(&baselineQpc, &baselineTsc);
+	// The thread can be interrupted between the two reads. The attempt with the shortest gap is the one where it was not.
+	for(int i = 0; i < 16; i++) {
+		LARGE_INTEGER qpc;
+		LONGLONG before = ReadTSC();
+		QueryPerformanceCounter(&qpc);
+		LONGLONG latency = ReadTSC() - before;
 
-	Sleep(500);
+		if(latency < bestLatency) {
+			bestLatency = latency;
+			best.qpc = qpc.QuadPart;
+			best.tsc = before + latency / 2;
+		}
+	}
 
-	// Obtain new value after sleep
-	LARGE_INTEGER diffQpc;
-	DWORD64 diffTsc;
-	TimeSample(&diffQpc, &diffTsc);
+	return best;
+}
 
-	// Calculate the relative time spent in sleep (>= 500 ms)
-	diffQpc.QuadPart -= baselineQpc.QuadPart;
-	diffTsc -= baselineTsc;
+LONGLONG TimeCalibrate(const VF_TIME_SAMPLE* pStart, DWORD minMilliseconds) {
+	LARGE_INTEGER qpcFrequency;
+	QueryPerformanceFrequency(&qpcFrequency);
 
-	LARGE_INTEGER performanceFrequency;
-	QueryPerformanceFrequency(&performanceFrequency);
+	for(;;) {
+		VF_TIME_SAMPLE now = TimeSample();
+		double elapsedMs = (double)(now.qpc - pStart->qpc) * 1000.0 / (double)qpcFrequency.QuadPart;
 
-	double elapsedTime = diffQpc.QuadPart / (double)performanceFrequency.QuadPart;
-	double estimatedTscFrequency = diffTsc / elapsedTime;
+		if(elapsedMs >= minMilliseconds) {
+			return (LONGLONG)((double)(now.tsc - pStart->tsc) * 1000.0 / elapsedMs + 0.5);
+		}
 
-	// Restore old priority and affinity
-	SetThreadPriority(GetCurrentThread(), oldPriority);
-	SetThreadAffinityMask(GetCurrentThread(), 0);
-
-	return (DWORD64)round(estimatedTscFrequency);
+		Sleep((DWORD)(minMilliseconds - elapsedMs) + 1);
+	}
 }

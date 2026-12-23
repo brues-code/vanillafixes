@@ -35,11 +35,12 @@ static BOOL WriteTextFile(LPCWSTR pPath, LPCWSTR pText) {
 		return FALSE;
 	}
 
-	int size = WideCharToMultiByte(CP_UTF8, 0, pText, -1, NULL, 0, NULL, NULL) - 1;
-	LPSTR pBytes = LocalAlloc(LMEM_FIXED, size);
+	// Room for the terminating null that -1 asks for, which is not written to the file
+	int size = WideCharToMultiByte(CP_UTF8, 0, pText, -1, NULL, 0, NULL, NULL);
+	LPSTR pBytes = size > 0 ? LocalAlloc(LMEM_FIXED, size) : NULL;
 	DWORD written = 0;
 	BOOL success = pBytes && WideCharToMultiByte(CP_UTF8, 0, pText, -1, pBytes, size, NULL, NULL) &&
-		WriteFile(hFile, pBytes, size, &written, NULL);
+		WriteFile(hFile, pBytes, size - 1, &written, NULL);
 
 	LocalFree(pBytes);
 	CloseHandle(hFile);

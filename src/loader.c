@@ -5,6 +5,9 @@
 
 #define CACHE_FILE L"dlls.txt.cache"
 
+// The player's own list comes first, so that its order and its copies of files win over what another launcher writes
+static const LPCWSTR g_listFiles[] = { L"dlls_local.txt", L"dlls.txt" };
+
 // Read a UTF-8 file as a UTF-16 string. NULL if it cannot be read. Free with LocalFree.
 static LPWSTR ReadTextFile(LPCWSTR pPath) {
 	HANDLE hFile = CreateFile(pPath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
@@ -47,7 +50,8 @@ static BOOL WriteTextFile(LPCWSTR pPath, LPCWSTR pText) {
 	return success;
 }
 
-// Add a line of dlls.txt to the list if it names a file that exists and is not already listed
+// Add a line to the list if it names a file that exists. A DLL with the same file name as an earlier one is skipped, even in
+// another directory: two copies of a mod would both patch the game.
 static void AddLine(VF_DLL_LIST* pList, LPWSTR pLine) {
 	// Explorer puts quotes around copied paths, and some editors start the file with a byte order mark
 	StrTrim(pLine, L" \t\r\"\xFEFF");
@@ -67,7 +71,7 @@ static void AddLine(VF_DLL_LIST* pList, LPWSTR pLine) {
 		return;
 	}
 	for(int i = 0; i < pList->count; i++) {
-		if(CompareStringOrdinal(pList->paths[i], -1, pPath, -1, TRUE) == CSTR_EQUAL) {
+		if(CompareStringOrdinal(PathFindFileName(pList->paths[i]), -1, PathFindFileName(pPath), -1, TRUE) == CSTR_EQUAL) {
 			return;
 		}
 	}
@@ -76,24 +80,28 @@ static void AddLine(VF_DLL_LIST* pList, LPWSTR pLine) {
 }
 
 VF_DLL_LIST* LoaderReadList(LPCWSTR pDirectory) {
-	WCHAR path[MAX_PATH];
-	LPWSTR pText = PathCombine(path, pDirectory, L"dlls.txt") ? ReadTextFile(path) : NULL;
-	if(!pText) {
-		return NULL;
+	LPWSTR texts[ARRAYSIZE(g_listFiles)];
+	int lines = 0;
+	for(int i = 0; i < (int)ARRAYSIZE(g_listFiles); i++) {
+		WCHAR path[MAX_PATH];
+		texts[i] = PathCombine(path, pDirectory, g_listFiles[i]) ? ReadTextFile(path) : NULL;
+		if(texts[i]) {
+			// At most one path per line
+			lines++;
+			for(LPWSTR p = texts[i]; *p; p++) {
+				lines += *p == L'\n';
+			}
+		}
 	}
 
-	// At most one path per line
-	int lines = 1;
-	for(LPWSTR p = pText; *p; p++) {
-		lines += *p == L'\n';
-	}
-
-	VF_DLL_LIST* pList = LocalAlloc(LPTR, sizeof(VF_DLL_LIST) + lines * sizeof(pList->paths[0]));
+	VF_DLL_LIST* pList = lines ? LocalAlloc(LPTR, sizeof(VF_DLL_LIST) + lines * sizeof(pList->paths[0])) : NULL;
 	if(pList) {
 		lstrcpyn(pList->directory, pDirectory, MAX_PATH);
 		PathAddBackslash(pList->directory);
+	}
 
-		LPWSTR pLine = pText;
+	for(int i = 0; i < (int)ARRAYSIZE(g_listFiles); i++) {
+		LPWSTR pLine = pList ? texts[i] : NULL;
 		while(pLine) {
 			LPWSTR pNext = StrChr(pLine, L'\n');
 			if(pNext) {
@@ -102,9 +110,9 @@ VF_DLL_LIST* LoaderReadList(LPCWSTR pDirectory) {
 			AddLine(pList, pLine);
 			pLine = pNext;
 		}
+		LocalFree(texts[i]);
 	}
 
-	LocalFree(pText);
 	return pList;
 }
 

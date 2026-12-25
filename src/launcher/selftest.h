@@ -10,16 +10,17 @@ typedef enum {
 	VF_SELFTEST_D3DCREATE9_NOT_FOUND = 0x1002,
 	VF_SELFTEST_D3DCREATE9_FAILED = 0x1003,
 	VF_SELFTEST_NO_ADAPTERS = 0x1004,
-	// The test process did not finish in time or crashed inside the driver
-	VF_SELFTEST_CRASHED = 0x1005,
 } VF_SELFTEST_RESULT;
 
-// Run the launcher again with -selftest, which loads d3d9.dll in pDirectory (DXVK) and creates a Direct3D9 object.
-// A crash in a driver takes the test process down, not the game.
-VF_SELFTEST_RESULT RunSelfTest(LPCWSTR pLauncherPath, LPCWSTR pDirectory);
+// If there is a d3d9.dll (DXVK) in pGameDirectory, run the launcher again with -selftest to load it and create a Direct3D9 object.
+// A crash in a driver takes the test process down, not the game. NULL if there is nothing to test.
+HANDLE SelfTestStart(LPCWSTR pLauncherPath, LPCWSTR pGameDirectory);
+
+// Wait for the test. Returns a VF_SELFTEST_RESULT, or the exception code if it crashed. NULL and a timeout count as success.
+DWORD SelfTestFinish(HANDLE hSelfTest);
 
 // What a failed test means, for the user
-LPCWSTR SelfTestResultText(VF_SELFTEST_RESULT result);
+LPCWSTR SelfTestResultText(DWORD result);
 
-// The test itself. The exit code of the launcher when run with -selftest.
-int SelfTestMain(LPCWSTR pDirectory);
+// The test itself, on d3d9.dll in the current directory. Ends the process with the result as its exit code.
+void SelfTestMain(void);

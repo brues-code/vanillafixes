@@ -14,7 +14,7 @@
 
 // VanillaFixes.exe [game.exe] [arguments for the game]
 //
-// Starts the game suspended, loads VfPatcher.dll and the DLLs in dlls.txt into it, and lets it run. The first argument is the
+// Starts the game suspended, loads VfPatcher.dll and the DLLs in dlls_local.txt and dlls.txt into it, and lets it run. The first argument is the
 // game executable if it ends with ".exe"; otherwise WoW.exe next to the launcher. Everything else goes to the game as it is.
 
 // How long a DLL may take to load. Security software can stall remote threads for a long time.
@@ -76,7 +76,7 @@ static BOOL InjectDLL(HANDLE hProcess, LPCWSTR pPath, LPCWSTR pAdvice) {
 	return TRUE;
 }
 
-// Ask once per change of dlls.txt whether its DLLs may be loaded
+// Ask once per change of the list whether its DLLs may be loaded
 static BOOL ConfirmList(const VF_DLL_LIST* pList) {
 	if(!pList || pList->count == 0 || LoaderIsListAccepted(pList)) {
 		return TRUE;
@@ -84,7 +84,7 @@ static BOOL ConfirmList(const VF_DLL_LIST* pList) {
 
 	LPWSTR pText = LoaderListText(pList, FALSE);
 	int button = MessageBoxF(MB_OKCANCEL | MB_ICONEXCLAMATION,
-		L"VanillaFixes will load additional DLLs listed in dlls.txt:\r\n"
+		L"VanillaFixes will load additional DLLs listed in dlls_local.txt and dlls.txt:\r\n"
 		L"%ls\r\n\r\n"
 		L"If you don't agree, press Cancel. This reminder will be shown when the list of files has changed.", pText);
 	LocalFree(pText);
@@ -94,6 +94,58 @@ static BOOL ConfirmList(const VF_DLL_LIST* pList) {
 	}
 	LoaderAcceptList(pList);
 	return TRUE;
+}
+
+// Start the game in its own directory with all DLLs loaded, but suspended before its first instruction
+static BOOL CreateGame(LPCWSTR pGamePath, LPWSTR pCmdLine, LPCWSTR pGameDirectory, int showWindow, LPCWSTR pPatcherPath,
+	const VF_DLL_LIST* pList, PROCESS_INFORMATION* pGame) {
+	// Shortcut settings such as "Run: Maximized" are meant for the game
+	STARTUPINFO startupInfo = { sizeof(startupInfo) };
+	startupInfo.dwFlags = STARTF_USESHOWWINDOW;
+	startupInfo.wShowWindow = (WORD)showWindow;
+
+	if(!CreateProcess(pGamePath, pCmdLine, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, pGameDirectory, &startupInfo, pGame)) {
+		LPWSTR pError = GetLastErrorMessage();
+		MessageBoxF(MB_ICONERROR,
+			L"%ls could not be started: %ls\r\n"
+			L"This can happen if compatibility mode or \"Run as administrator\" is enabled for the file.",
+			PathFindFileName(pGamePath), pError);
+		LocalFree(pError);
+		return FALSE;
+	}
+
+	// VfPatcher.dll first: it must be present while the other DLLs initialize. Then the list in order, one at a time.
+	BOOL loaded = InjectDLL(pGame->hProcess, pPatcherPath, L"Make sure you have a 1.12.1 game client (build 5875).");
+	for(int i = 0; loaded && pList && i < pList->count; i++) {
+		loaded = InjectDLL(pGame->hProcess, pList->paths[i],
+			L"The file may be damaged, made for another version of the game, or need something that is not installed, such as "
+			L"the x86 Visual C++ Redistributable. Remove it from dlls_local.txt and dlls.txt to start the game without it.");
+	}
+	return loaded;
+}
+
+// Yes: start without DXVK. No: start with it anyway. Cancel: do not start.
+static int AskAboutDXVK(DWORD result) {
+	return MessageBoxF(MB_YESNOCANCEL | MB_ICONERROR,
+		L"DXVK self-test failed: %ls (0x%lX). The game will probably crash with DXVK.\r\n\r\n"
+		L"This is usually caused by missing Vulkan 1.3 support. Updating your graphics drivers may help. The DXVK log "
+		L"\"VanillaFixes_d3d9.log\" may have more information.\r\n\r\n"
+		L"Start the game without DXVK? Yes renames d3d9.dll to d3d9.dll.disabled. No starts the game with DXVK anyway.",
+		SelfTestResultText(result), result);
+}
+
+static BOOL DisableDXVK(LPCWSTR pGameDirectory) {
+	WCHAR path[MAX_PATH];
+	WCHAR disabledPath[MAX_PATH];
+	if(PathCombine(path, pGameDirectory, L"d3d9.dll") && PathCombine(disabledPath, pGameDirectory, L"d3d9.dll.disabled") &&
+		MoveFileEx(path, disabledPath, MOVEFILE_REPLACE_EXISTING)) {
+		return TRUE;
+	}
+
+	LPWSTR pError = GetLastErrorMessage();
+	MessageBoxF(MB_ICONERROR, L"d3d9.dll could not be renamed: %ls", pError);
+	LocalFree(pError);
+	return FALSE;
 }
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pArgs, int nCmdShow) {
@@ -106,7 +158,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pArgs, i
 	// The game's arguments, exactly as typed. The first word of the command line is this program.
 	LPWSTR pGameArgs = PathGetArgs(GetCommandLine());
 	if(StrCmpI(pGameArgs, VF_SELFTEST_ARG) == 0) {
-		return SelfTestMain(directory);
+		SelfTestMain();
 	}
 
 	EnableDPIAwareness();
@@ -154,64 +206,49 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pArgs, i
 		return 1;
 	}
 
+	WCHAR gameDirectory[MAX_PATH];
+	lstrcpy(gameDirectory, gamePath);
+	PathRemoveFileSpec(gameDirectory);
+
 	// "<game> <arguments>", the game quoted
-	WCHAR cmdLine[32768];
-	wsprintf(cmdLine, L"\"%ls\"%ls%ls", gamePath, *pGameArgs ? L" " : L"", pGameArgs);
+	LPWSTR pCmdLine = LocalAlloc(LMEM_FIXED, (lstrlen(gamePath) + lstrlen(pGameArgs) + 4) * sizeof(WCHAR));
+	if(!pCmdLine) {
+		return 1;
+	}
+	lstrcpy(pCmdLine, L"\"");
+	lstrcat(pCmdLine, gamePath);
+	lstrcat(pCmdLine, *pGameArgs ? L"\" " : L"\"");
+	lstrcat(pCmdLine, pGameArgs);
 
-	// Shortcut settings such as "Run: Maximized" are meant for the game
-	STARTUPINFO startupInfo = { sizeof(startupInfo) };
-	startupInfo.dwFlags = STARTF_USESHOWWINDOW;
-	startupInfo.wShowWindow = (WORD)nCmdShow;
-
-	// Suspended, so that VfPatcher.dll sees the game before it has run a single instruction
+	// Test DXVK in the background while the DLLs load. The game does not run before the result is known.
+	HANDLE hSelfTest = SelfTestStart(launcherPath, gameDirectory);
 	PROCESS_INFORMATION game;
-	if(!CreateProcess(gamePath, cmdLine, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &startupInfo, &game)) {
-		LPWSTR pError = GetLastErrorMessage();
-		MessageBoxF(MB_ICONERROR,
-			L"%ls could not be started: %ls\r\n"
-			L"This can happen if compatibility mode or \"Run as administrator\" is enabled for the file.",
-			PathFindFileName(gamePath), pError);
-		LocalFree(pError);
-		return 1;
-	}
+	for(;;) {
+		if(!CreateGame(gamePath, pCmdLine, gameDirectory, nCmdShow, patcherPath, pList, &game)) {
+			return 1;
+		}
 
-	// VfPatcher.dll first: it must be present while the other DLLs initialize. Then dlls.txt in order, one at a time.
-	BOOL loaded = InjectDLL(game.hProcess, patcherPath, L"Make sure you have a 1.12.1 game client (build 5875).");
-	for(int i = 0; loaded && pList && i < pList->count; i++) {
-		loaded = InjectDLL(game.hProcess, pList->paths[i],
-			L"The file may be damaged, made for another version of the game, or need something that is not installed, such as "
-			L"the x86 Visual C++ Redistributable. Remove it from dlls.txt to start the game without it.");
-	}
-	LocalFree(pList);
-	if(!loaded) {
-		return 1;
-	}
+		DWORD result = SelfTestFinish(hSelfTest);
+		hSelfTest = NULL;
+		int button = result == VF_SELFTEST_SUCCESS ? IDNO : AskAboutDXVK(result);
+		if(button == IDNO) {
+			break;
+		}
 
-	ResumeThread(game.hThread);
-
-	// With DXVK (d3d9.dll next to the launcher), check that it works while the game is still loading
-	WCHAR d3d9Path[MAX_PATH];
-	PathCombine(d3d9Path, directory, L"d3d9.dll");
-	if(PathFileExists(d3d9Path)) {
-		VF_SELFTEST_RESULT result = RunSelfTest(launcherPath, directory);
-		if(result != VF_SELFTEST_SUCCESS) {
-			// Hold the game so it cannot crash while the user reads this
-			SuspendThread(game.hThread);
-			int button = MessageBoxF(MB_YESNO | MB_DEFBUTTON2 | MB_ICONERROR,
-				L"DXVK self-test failed: %ls (0x%lX). The game will probably crash.\r\n\r\n"
-				L"This is usually caused by missing Vulkan 1.3 support. Update your graphics drivers, or remove d3d9.dll to run "
-				L"the game without DXVK. The DXVK log \"VanillaFixes_d3d9.log\" may have more information.\r\n\r\n"
-				L"Continue anyway?", SelfTestResultText(result), (DWORD)result);
-			if(button == IDYES) {
-				ResumeThread(game.hThread);
-			}
-			else {
-				TerminateProcess(game.hProcess, 1);
-			}
+		// A mod may have loaded d3d9.dll already, so going on without DXVK takes a new process
+		TerminateProcess(game.hProcess, 1);
+		WaitForSingleObject(game.hProcess, INFINITE);
+		CloseHandle(game.hProcess);
+		CloseHandle(game.hThread);
+		if(button != IDYES || !DisableDXVK(gameDirectory)) {
+			return 1;
 		}
 	}
 
+	ResumeThread(game.hThread);
 	CloseHandle(game.hProcess);
 	CloseHandle(game.hThread);
+	LocalFree(pCmdLine);
+	LocalFree(pList);
 	return 0;
 }

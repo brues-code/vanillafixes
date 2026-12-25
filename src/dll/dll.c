@@ -90,9 +90,13 @@ static void UnpatchAll(void) {
 	Unpatch(&g_probeSleeps[1]);
 }
 
-// Point the game's millisecond clock at the timestamp counter
-static void SwitchClock(void) {
+// Point the game's millisecond clock at the timestamp counter. Returns FALSE if the counter is not usable.
+static BOOL SwitchClock(void) {
 	LONGLONG ticksPerSecond = TimeCalibrate(&g_loadTime, MIN_CALIBRATION_MS);
+	if(!ticksPerSecond) {
+		return FALSE;
+	}
+
 	double scale = 1000.0 / (double)ticksPerSecond;
 	// The clock has been GetTickCount until now. Choose the offset so that it continues from the current value.
 	double offset = (double)GetTickCount() - (double)(LONGLONG)__rdtsc() * scale;
@@ -108,6 +112,7 @@ static void SwitchClock(void) {
 	*g_game.pCpuMaxHz = ticksPerSecond;
 
 	DebugOutputF(L"Timestamp counter runs at %I64d Hz", ticksPerSecond);
+	return TRUE;
 }
 
 // Tell the game's calibration thread to exit. It would otherwise re-estimate the rate every 250 ms from GetTickCount and,
@@ -121,10 +126,10 @@ static void StopCalibrationThread(void) {
 
 typedef DWORD (*PLOAD)(void);
 
-// Call the Load function of every DLL the launcher loaded from dlls.txt. This is the only place a mod can run code on the
+// Call the Load function of every DLL the launcher loaded from dlls_local.txt and dlls.txt. This is the only place a mod can run code on the
 // main thread, after every DllMain in the list has finished and outside the loader lock.
 static void LoadMods(void) {
-	// dlls.txt is next to the launcher, and so is this DLL
+	// The lists are next to the launcher, and so is this DLL
 	WCHAR directory[MAX_PATH];
 	GetModuleFileName(g_hSelf, directory, MAX_PATH);
 	PathRemoveFileSpec(directory);
@@ -134,7 +139,7 @@ static void LoadMods(void) {
 		LPCWSTR pName = PathFindFileName(pList->paths[i]);
 		HMODULE hModule = GetModuleHandle(pList->paths[i]);
 		if(!hModule) {
-			MessageBoxF(MB_ICONERROR, L"%ls is listed in dlls.txt but is not loaded.", pName);
+			MessageBoxF(MB_ICONERROR, L"%ls is listed in dlls_local.txt or dlls.txt but is not loaded.", pName);
 			continue;
 		}
 
@@ -150,18 +155,26 @@ static void LoadMods(void) {
 
 // Runs on the main thread in place of OsGetCpuFrequency. Returns where the game should continue.
 static USED_BY_ASM PBYTE VfMain(void) {
-	SwitchClock();
-	StopCalibrationThread();
+	BOOL switched = SwitchClock();
+	if(switched) {
+		StopCalibrationThread();
+	}
 	UnpatchAll();
+	if(!switched) {
+		MessageBoxF(MB_ICONWARNING,
+			L"Your processor's timestamp counter does not run at a constant rate, so the game will use its normal clock and may "
+			L"stutter.\r\n\r\nRestarting the PC may help. This can also happen in a virtual machine.");
+	}
 	LoadMods();
 
 	DebugOutputF(L"Done, unloading");
-	return g_game.pGetCpuFrequencyTail;
+	// Without the new clock, run the game's own function from its start, as if this DLL had never been there
+	return switched ? g_game.pGetCpuFrequencyTail : g_game.pGetCpuFrequency;
 }
 
 // The replacement for OsGetCpuFrequency. This DLL cannot be unloaded from a function that lives in it, so the last thing
-// it does is jump to FreeLibrary with a return address in the game: the tail of OsGetCpuFrequency, which loads the frequency
-// that SwitchClock stored and returns to the caller.
+// it does is jump to FreeLibrary with a return address in the game: normally the tail of OsGetCpuFrequency, which loads the
+// frequency that SwitchClock stored and returns to the caller.
 #ifdef _MSC_VER
 __declspec(naked) static void VfGetCpuFrequency(void) {
 	__asm {
@@ -200,6 +213,8 @@ static BOOL Attach(void) {
 	// Before the game's CPUID probe sleeps 2 x 10 ms per logical processor, which takes 15.6 ms each at the default resolution
 	IncreaseTimerResolution();
 	DisablePowerThrottling();
+	// How mods can tell that VanillaFixes is active, also after this DLL is gone
+	SetEnvironmentVariable(L"VANILLAFIXES_VERSION", TEXT(VF_VERSION));
 
 	return PatchByte(&g_probeSleeps[0], g_game.pProbeSleepBeforeResume, PROBE_SLEEP_BEFORE_RESUME_MS) &&
 		PatchByte(&g_probeSleeps[1], g_game.pProbeSleepWhilePolling, PROBE_SLEEP_WHILE_POLLING_MS) &&

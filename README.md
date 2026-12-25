@@ -18,9 +18,11 @@ Your processor must have an invariant timestamp counter. Every Intel and AMD pro
 
 ## Other mods
 
-**DLLs** (nampower, ClassicAPI, SuperWoW, UnitXP and others): list them in `dlls.txt` next to `VanillaFixes.exe`, one path per line, in the order they should load. Relative paths start in that directory. Lines starting with `#` are ignored, and so are files that do not exist. The launcher shows the list once and again whenever it changes.
+**DLLs** (nampower, ClassicAPI, SuperWoW, UnitXP and others): list them in `dlls_local.txt` or `dlls.txt` next to `VanillaFixes.exe`, one path per line, in the order they should load. Relative paths start in that directory. Lines starting with `#` are ignored, and so are files that do not exist. The launcher shows the list once and again whenever it changes.
 
-A DLL can export `DWORD Load(void)`. VanillaFixes calls it on the game's main thread after every DLL in the list has loaded, outside the loader lock. A nonzero return is shown as an error.
+Some launchers, such as OctoLauncher, rewrite `dlls.txt` when they update the game. They do not touch `dlls_local.txt`, so put your own DLLs there. Its files load first, in its order. If two entries have the same file name, only the first one loads: `dll_local\nampower.dll` in `dlls_local.txt` replaces `dll\nampower.dll` in `dlls.txt`.
+
+A DLL can export `DWORD Load(void)`. VanillaFixes calls it on the game's main thread after every DLL in the list has loaded, outside the loader lock. A nonzero return is shown as an error. The environment variable `VANILLAFIXES_VERSION` tells a DLL that VanillaFixes is active, and which version.
 
 **Patched executables** (`WoW_tweaked.exe`, FoV patchers): give the file as the first argument, either in a shortcut's target or by dropping it onto `VanillaFixes.exe`. Every other argument is passed to the game unchanged.
 
@@ -44,3 +46,5 @@ cmake --build build
 ```
 
 Run this in a 32-bit developer command prompt (`vcvars32.bat`). The files are written to `bin`.
+
+To run the tests (MSVC only, no game client needed), add `-DBUILD_TESTS=ON` to the first command and run `ctest --test-dir build -j 4` after building. Message boxes open and close on their own meanwhile.

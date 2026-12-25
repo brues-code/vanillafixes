@@ -5,4 +5,4 @@ SuperWoWhook.dll
 # If you use VanillaMultiMonitorFix (https://github.com/Mates1500/VanillaMultiMonitorFix), it will be loaded by this line
 VanillaMultiMonitorFix.dll
 
-# Add your own DLLs below
+# Add your own DLLs below, or in dlls_local.txt if another launcher rewrites this file

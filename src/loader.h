@@ -2,15 +2,15 @@
 
 #include <windows.h>
 
-// The DLLs listed in dlls.txt that exist, as absolute paths, in file order, without duplicates
+// The DLLs listed in dlls_local.txt and dlls.txt that exist, as absolute paths, in that order, one per file name
 typedef struct {
-	// Where dlls.txt is, with a trailing backslash. Relative paths in the file start here.
+	// Where the files are, with a trailing backslash. Relative paths in them start here.
 	WCHAR directory[MAX_PATH];
 	int count;
 	WCHAR paths[1][MAX_PATH];
 } VF_DLL_LIST;
 
-// Read <pDirectory>\dlls.txt. NULL if there is no such file. Free with LocalFree.
+// Read dlls_local.txt and dlls.txt in pDirectory. NULL if neither exists. Free with LocalFree.
 VF_DLL_LIST* LoaderReadList(LPCWSTR pDirectory);
 
 // The list as text, one path per line. Paths inside the list's directory are shortened unless absolute is set. Free with LocalFree.

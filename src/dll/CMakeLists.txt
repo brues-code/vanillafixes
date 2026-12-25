@@ -21,7 +21,8 @@ else()
 	endif()
 endif()
 
-target_compile_definitions(vanillafixes_dll PRIVATE -DUNICODE -D_UNICODE -DWIN32_LEAN_AND_MEAN -D_CRT_SECURE_NO_WARNINGS)
+target_compile_definitions(vanillafixes_dll PRIVATE -DUNICODE -D_UNICODE -DWIN32_LEAN_AND_MEAN -D_CRT_SECURE_NO_WARNINGS
+	"VF_VERSION=\"${PROJECT_VERSION}\"")
 target_include_directories(vanillafixes_dll PRIVATE "${CMAKE_SOURCE_DIR}/src")
 
 target_link_libraries(vanillafixes_dll shlwapi winmm)

@@ -16,7 +16,7 @@ if(CMAKE_GENERATOR MATCHES "Visual Studio")
 	set(CMAKE_GENERATOR_PLATFORM Win32)
 endif()
 
-project(vanillafixes LANGUAGES C)
+project(vanillafixes VERSION 3.0.0 LANGUAGES C)
 
 # Check for 32-bit environment
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
@@ -28,6 +28,7 @@ endif()
 
 option(BUILD_DLL "Build the DLL (VfPatcher.dll)" ON)
 option(BUILD_LAUNCHER "Build the launcher (VanillaFixes.exe)" ON)
+option(BUILD_TESTS "Build the tests (MSVC only)" OFF)
 
 if(BUILD_DLL)
 	add_subdirectory(src/dll)
@@ -35,4 +36,9 @@ endif()
 
 if(BUILD_LAUNCHER)
 	add_subdirectory(src/launcher)
+endif()
+
+if(BUILD_TESTS)
+	enable_testing()
+	add_subdirectory(tests)
 endif()

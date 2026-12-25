@@ -67,7 +67,7 @@ static void AddLine(VF_DLL_LIST* pList, LPWSTR pLine) {
 		return;
 	}
 	for(int i = 0; i < pList->count; i++) {
-		if(StrCmpI(pList->paths[i], pPath) == 0) {
+		if(CompareStringOrdinal(pList->paths[i], -1, pPath, -1, TRUE) == CSTR_EQUAL) {
 			return;
 		}
 	}
@@ -134,7 +134,7 @@ BOOL LoaderIsListAccepted(const VF_DLL_LIST* pList) {
 	LPWSTR pAccepted = PathCombine(path, pList->directory, CACHE_FILE) ? ReadTextFile(path) : NULL;
 	LPWSTR pText = LoaderListText(pList, TRUE);
 
-	BOOL accepted = pAccepted && pText && StrCmpI(pAccepted, pText) == 0;
+	BOOL accepted = pAccepted && pText && CompareStringOrdinal(pAccepted, -1, pText, -1, TRUE) == CSTR_EQUAL;
 
 	LocalFree(pAccepted);
 	LocalFree(pText);

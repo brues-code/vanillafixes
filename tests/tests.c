@@ -267,6 +267,19 @@ static void ExpectGame(LPCWSTR pExpectedArgs) {
 	DeleteFile(InDirectory(L"result.txt"));
 }
 
+// The game was closed before it ran
+static void ExpectNoGame(void) {
+	// The file of a running program cannot be opened for writing
+	HANDLE hFile = INVALID_HANDLE_VALUE;
+	for(int i = 0; hFile == INVALID_HANDLE_VALUE && i < 750; i++) {
+		Sleep(20);
+		hFile = CreateFile(InDirectory(L"WoW.exe"), GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+	}
+	CHECK(hFile != INVALID_HANDLE_VALUE);
+	CloseHandle(hFile);
+	CHECK(!Exists(L"result.txt"));
+}
+
 static void NewGame(void) {
 	NewDirectory();
 	Install(LAUNCHER, L"VanillaFixes.exe");
@@ -329,34 +342,35 @@ static void TestMods(void) {
 static void TestDXVK(void) {
 	NewGame();
 	Install(DXVK, L"d3d9.dll");
-
-	SetEnvironmentVariable(L"VF_TEST_DXVK", L"badexit");
 	ExpectExit(Launch(L""), 0);
 	ExpectGame(L"");
 
-	SetEnvironmentVariable(L"VF_TEST_DXVK", L"null");
-	HANDLE hLauncher = Launch(L"");
+	SetEnvironmentVariable(L"VF_TEST_DXVK", L"1");
+	ExpectExit(Launch(L""), 0);
 	Click(L"Direct3DCreate9 failed", IDCANCEL);
-	ExpectExit(hLauncher, 1);
-	// The game never ran
-	CHECK(!Exists(L"result.txt"));
+	ExpectNoGame();
 	CHECK(Exists(L"d3d9.dll"));
 
-	hLauncher = Launch(L"");
+	ExpectExit(Launch(L""), 0);
 	Click(L"Direct3DCreate9 failed", IDNO);
-	ExpectExit(hLauncher, 0);
 	ExpectGame(L"");
 	CHECK(Exists(L"d3d9.dll"));
 
-	SetEnvironmentVariable(L"VF_TEST_DXVK", L"crash");
-	hLauncher = Launch(L"-console");
-	Click(L"The test crashed", IDYES);
-	ExpectExit(hLauncher, 0);
-	ExpectGame(L"-console");
+	ExpectExit(Launch(L""), 0);
+	Click(L"Direct3DCreate9 failed", IDYES);
+	ExpectNoGame();
 	CHECK(!Exists(L"d3d9.dll"));
 	CHECK(Exists(L"d3d9.dll.disabled"));
 
+	// Now without DXVK
+	ExpectExit(Launch(L""), 0);
+	ExpectGame(L"");
 	SetEnvironmentVariable(L"VF_TEST_DXVK", NULL);
+
+	WriteTestFile(L"d3d9.dll", "");
+	ExpectExit(Launch(L""), 0);
+	Click(L"d3d9.dll could not be loaded", IDCANCEL);
+	ExpectNoGame();
 	DeleteTree(g_directory);
 }
 

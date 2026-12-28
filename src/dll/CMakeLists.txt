@@ -1,5 +1,6 @@
 add_library(vanillafixes_dll SHARED
 	"dll.c"
+	"dxvk.c"
 	"game.c"
 	"tsc.c"
 

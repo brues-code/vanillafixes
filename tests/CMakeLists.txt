@@ -16,6 +16,7 @@ add_library(fakedxvk SHARED "fakedxvk.c")
 add_library(unstable_patcher SHARED
 	"unstable_tsc.c"
 	"${CMAKE_SOURCE_DIR}/src/dll/dll.c"
+	"${CMAKE_SOURCE_DIR}/src/dll/dxvk.c"
 	"${CMAKE_SOURCE_DIR}/src/dll/game.c"
 	"${CMAKE_SOURCE_DIR}/src/loader.c"
 	"${CMAKE_SOURCE_DIR}/src/os.c")

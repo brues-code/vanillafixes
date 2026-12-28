@@ -24,7 +24,9 @@ The time manager (0x884c78, constructor 0x42b7c0) owns a calibration thread (0x4
 3. Sets per-monitor DPI awareness, raises the timer resolution to 0.5 ms and holds a `timeBeginPeriod` request open so a mod's `timeEndPeriod` cannot release it, and turns off power throttling and timer-resolution throttling in one `SetProcessInformation` call. Sets the environment variable `VANILLAFIXES_VERSION` for mods.
 4. Writes a 5-byte `JMP` over the entry point (0x401000) and over `OsGetCpuFrequency` (0x42c060), and shortens two `Sleep(10)` immediates in the CPUID probe (0x429a03, 0x429a17).
 
-When the launcher resumes the game, the main thread arrives at the entry point. The replacement restores the original bytes there, loads each DLL from `dlls_local.txt` and `dlls.txt` in order, and jumps back to the entry point with all registers as they were. So the `DllMain` of a mod runs on the main thread, before any game code. A DLL that fails to load is reported with the error from Windows and skipped.
+When the launcher resumes the game, the main thread arrives at the entry point. The replacement restores the original bytes there, checks DXVK (see below), loads each DLL from `dlls_local.txt` and `dlls.txt` in order, and jumps back to the entry point with all registers as they were. So the `DllMain` of a mod runs on the main thread, before any game code. A DLL that fails to load is reported with the error from Windows and skipped.
+
+The DXVK check runs if `d3d9.dll` is in the game directory. It loads the file and creates a Direct3D9 object, which fails if the PC has no Vulkan 1.3. The user can then turn DXVK off (`d3d9.dll` becomes `d3d9.dll.disabled` and the game closes, because the DLL is already loaded), start with it, or cancel. If it works, the DLL and the object stay loaded: the game needs the same DLL and driver, and some drivers crash when they are unloaded. A driver that crashes during the check takes the game down, as it would without the check.
 
 The game creates the time manager in `ClientMain` (0x402160). Later, `DetectHardware` (0x6414ac) calls `OsGetCpuFrequency` on the main thread. The replacement:
 
@@ -60,8 +62,6 @@ Not tested: Windows 10 and older, Wine, MinGW builds, clients other than 5875.
 ## Launcher
 
 `VanillaFixes.exe [game.exe] [arguments]`. Creates the game suspended, in its own directory, loads `VfPatcher.dll` with `CreateRemoteThread` and `LoadLibraryW`, waiting up to 30 seconds, then resumes the game. It injects nothing else: `VfPatcher.dll` loads the mods from inside the game.
-
-If `d3d9.dll` (DXVK) is in the game directory, the launcher first runs itself with `-selftest`, to create a Direct3D9 object in a separate process. After 5 seconds the test is stopped and the game starts anyway. On failure the user can start without DXVK (`d3d9.dll` becomes `d3d9.dll.disabled`), start with it, or cancel.
 
 The lists are read by the launcher, which asks whether the files may be loaded, and by the DLL, which loads them; both use `src/loader.c`. The accepted list is saved as `dlls.txt.cache`.
 

@@ -5,6 +5,7 @@
 #include "loader.h"
 #include "os.h"
 
+#include "dxvk.h"
 #include "game.h"
 #include "tsc.h"
 
@@ -12,7 +13,8 @@
 //
 // DllMain finds the game's clock, raises the timer resolution, and writes a JMP over two places in the game:
 //
-// - The entry point, where the main thread starts. The replacement loads the DLLs in dlls_local.txt and dlls.txt.
+// - The entry point, where the main thread starts. The replacement checks that DXVK works, if it is installed, and loads the
+//   DLLs in dlls_local.txt and dlls.txt.
 // - OsGetCpuFrequency, which the game calls once on the main thread after it has created its time manager. The replacement
 //   measures the timestamp counter's rate, points the game's clock at the counter, stops the game's own calibration thread,
 //   puts the original code back, calls the Load function of the other mods and unloads this DLL.
@@ -130,20 +132,14 @@ static void StopCalibrationThread(void) {
 	}
 }
 
-// Runs on the main thread before the game's first instruction. Loads every DLL in dlls_local.txt and dlls.txt, in order.
-static USED_BY_ASM void LoadMods(void) {
-	// First, so that a mod finds the original code there
-	Unpatch(&g_entryHook);
-
+// Load every DLL in dlls_local.txt and dlls.txt, in order
+static void LoadMods(void) {
 	// The lists are next to this DLL
 	WCHAR directory[MAX_PATH];
 	GetModuleFileName(g_hSelf, directory, MAX_PATH);
 	PathRemoveFileSpec(directory);
 
 	g_pMods = LoaderReadList(directory);
-	// Without this, Windows shows its own message about a damaged file or a missing dependency before ours
-	DWORD errorMode;
-	SetThreadErrorMode(SEM_FAILCRITICALERRORS, &errorMode);
 	for(int i = 0; g_pMods && i < g_pMods->count; i++) {
 		if(!LoadLibrary(g_pMods->paths[i])) {
 			LPWSTR pError = GetLastErrorMessage();
@@ -154,6 +150,22 @@ static USED_BY_ASM void LoadMods(void) {
 			LocalFree(pError);
 		}
 	}
+}
+
+// Runs on the main thread before the game's first instruction
+static USED_BY_ASM void VfStart(void) {
+	// First, so that a mod finds the original code there
+	Unpatch(&g_entryHook);
+
+	// Without this, Windows shows its own message about a damaged file or a missing dependency before ours
+	DWORD errorMode;
+	SetThreadErrorMode(SEM_FAILCRITICALERRORS, &errorMode);
+	// Before the mods, which may hook what the check calls
+	if(!DxvkCheck()) {
+		// No cleanup: some drivers crash on the way out
+		TerminateProcess(GetCurrentProcess(), 1);
+	}
+	LoadMods();
 	SetThreadErrorMode(errorMode, NULL);
 }
 
@@ -162,7 +174,7 @@ static USED_BY_ASM void LoadMods(void) {
 __declspec(naked) static void VfEntryPoint(void) {
 	__asm {
 		pushad
-		call LoadMods
+		call VfStart
 		popad
 		jmp dword ptr [g_pEntryPoint]
 	}
@@ -171,7 +183,7 @@ __declspec(naked) static void VfEntryPoint(void) {
 __attribute__((naked)) static void VfEntryPoint(void) {
 	__asm__(
 		"pushal\n"
-		"call _LoadMods\n"
+		"call _VfStart\n"
 		"popal\n"
 		"jmp *_g_pEntryPoint\n"
 	);

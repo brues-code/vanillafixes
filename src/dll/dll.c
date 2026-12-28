@@ -10,10 +10,12 @@
 
 // VfPatcher.dll is loaded before the game has run a single instruction and is gone before the login screen.
 //
-// DllMain finds the game's clock, raises the timer resolution, and writes a JMP over OsGetCpuFrequency, which the game
-// calls once on the main thread after it has created its time manager. The replacement measures the timestamp counter's
-// rate, points the game's clock at the counter, stops the game's own calibration thread, calls the Load function of the
-// other mods, puts the original code back and unloads this DLL.
+// DllMain finds the game's clock, raises the timer resolution, and writes a JMP over two places in the game:
+//
+// - The entry point, where the main thread starts. The replacement loads the DLLs in dlls_local.txt and dlls.txt.
+// - OsGetCpuFrequency, which the game calls once on the main thread after it has created its time manager. The replacement
+//   measures the timestamp counter's rate, points the game's clock at the counter, stops the game's own calibration thread,
+//   puts the original code back, calls the Load function of the other mods and unloads this DLL.
 
 // A 100 ms interval gives a rate error of about 1 ppm (4 ms per hour). The game normally takes longer than that to get here.
 #define MIN_CALIBRATION_MS 100
@@ -31,9 +33,11 @@
 
 static USED_BY_ASM HMODULE g_hSelf;
 static USED_BY_ASM BOOL (WINAPI* g_pFreeLibrary)(HMODULE);
+static USED_BY_ASM PBYTE g_pEntryPoint;
 
 static VF_GAME g_game;
 static VF_TIME_SAMPLE g_loadTime;
+static VF_DLL_LIST* g_pMods;
 
 // Code of the game that this DLL has changed, and what was there before
 typedef struct {
@@ -42,7 +46,8 @@ typedef struct {
 	int length;
 } VF_PATCH;
 
-static VF_PATCH g_hook;
+static VF_PATCH g_entryHook;
+static VF_PATCH g_frequencyHook;
 static VF_PATCH g_probeSleeps[2];
 
 static BOOL WriteCode(PBYTE pCode, const BYTE* pBytes, int length) {
@@ -85,7 +90,8 @@ static BOOL PatchByte(VF_PATCH* pPatch, PBYTE pCode, BYTE value) {
 }
 
 static void UnpatchAll(void) {
-	Unpatch(&g_hook);
+	Unpatch(&g_entryHook);
+	Unpatch(&g_frequencyHook);
 	Unpatch(&g_probeSleeps[0]);
 	Unpatch(&g_probeSleeps[1]);
 }
@@ -124,33 +130,66 @@ static void StopCalibrationThread(void) {
 	}
 }
 
-typedef DWORD (*PLOAD)(void);
+// Runs on the main thread before the game's first instruction. Loads every DLL in dlls_local.txt and dlls.txt, in order.
+static USED_BY_ASM void LoadMods(void) {
+	// First, so that a mod finds the original code there
+	Unpatch(&g_entryHook);
 
-// Call the Load function of every DLL the launcher loaded from dlls_local.txt and dlls.txt. This is the only place a mod can run code on the
-// main thread, after every DllMain in the list has finished and outside the loader lock.
-static void LoadMods(void) {
-	// The lists are next to the launcher, and so is this DLL
+	// The lists are next to this DLL
 	WCHAR directory[MAX_PATH];
 	GetModuleFileName(g_hSelf, directory, MAX_PATH);
 	PathRemoveFileSpec(directory);
 
-	VF_DLL_LIST* pList = LoaderReadList(directory);
-	for(int i = 0; pList && i < pList->count; i++) {
-		LPCWSTR pName = PathFindFileName(pList->paths[i]);
-		HMODULE hModule = GetModuleHandle(pList->paths[i]);
-		if(!hModule) {
-			MessageBoxF(MB_ICONERROR, L"%ls is listed in dlls_local.txt or dlls.txt but is not loaded.", pName);
-			continue;
+	g_pMods = LoaderReadList(directory);
+	for(int i = 0; g_pMods && i < g_pMods->count; i++) {
+		if(!LoadLibrary(g_pMods->paths[i])) {
+			LPWSTR pError = GetLastErrorMessage();
+			MessageBoxF(MB_ICONERROR,
+				L"%ls could not be loaded: %ls\r\n"
+				L"The file may be damaged, made for another version of the game, or need something that is not installed, such as "
+				L"the x86 Visual C++ Redistributable. The game will start without it.", PathFindFileName(g_pMods->paths[i]), pError);
+			LocalFree(pError);
 		}
+	}
+}
 
-		PLOAD pLoad = (PLOAD)GetProcAddress(hModule, "Load");
+// Replaces the first instruction of the game. The game must find the registers and the stack as Windows set them up.
+#ifdef _MSC_VER
+__declspec(naked) static void VfEntryPoint(void) {
+	__asm {
+		pushad
+		call LoadMods
+		popad
+		jmp dword ptr [g_pEntryPoint]
+	}
+}
+#else
+__attribute__((naked)) static void VfEntryPoint(void) {
+	__asm__(
+		"pushal\n"
+		"call _LoadMods\n"
+		"popal\n"
+		"jmp *_g_pEntryPoint\n"
+	);
+}
+#endif
+
+typedef DWORD (*PLOAD)(void);
+
+// Call the Load function of every mod. All of them are loaded, and the game's clock has been switched.
+static void CallLoadFunctions(void) {
+	for(int i = 0; g_pMods && i < g_pMods->count; i++) {
+		LPCWSTR pName = PathFindFileName(g_pMods->paths[i]);
+		// NULL if it could not be loaded, which the user knows already
+		HMODULE hModule = GetModuleHandle(g_pMods->paths[i]);
+		PLOAD pLoad = hModule ? (PLOAD)GetProcAddress(hModule, "Load") : NULL;
 		DWORD error = pLoad ? pLoad() : 0;
 		DebugOutputF(L"%ls: %ls (%lu)", pName, pLoad ? L"Load returned" : L"no Load function", error);
 		if(error) {
 			MessageBoxF(MB_ICONERROR, L"%ls was not loaded properly (Load returned %lu).", pName, error);
 		}
 	}
-	LocalFree(pList);
+	LocalFree(g_pMods);
 }
 
 // Runs on the main thread in place of OsGetCpuFrequency. Returns where the game should continue.
@@ -165,7 +204,7 @@ static USED_BY_ASM PBYTE VfMain(void) {
 			L"Your processor's timestamp counter does not run at a constant rate, so the game will use its normal clock and may "
 			L"stutter.\r\n\r\nRestarting the PC may help. This can also happen in a virtual machine.");
 	}
-	LoadMods();
+	CallLoadFunctions();
 
 	DebugOutputF(L"Done, unloading");
 	// Without the new clock, run the game's own function from its start, as if this DLL had never been there
@@ -216,9 +255,11 @@ static BOOL Attach(void) {
 	// How mods can tell that VanillaFixes is active, also after this DLL is gone
 	SetEnvironmentVariable(L"VANILLAFIXES_VERSION", TEXT(VF_VERSION));
 
-	return PatchByte(&g_probeSleeps[0], g_game.pProbeSleepBeforeResume, PROBE_SLEEP_BEFORE_RESUME_MS) &&
+	g_pEntryPoint = g_game.pEntryPoint;
+	return PatchJump(&g_entryHook, g_game.pEntryPoint, (PVOID)VfEntryPoint) &&
+		PatchByte(&g_probeSleeps[0], g_game.pProbeSleepBeforeResume, PROBE_SLEEP_BEFORE_RESUME_MS) &&
 		PatchByte(&g_probeSleeps[1], g_game.pProbeSleepWhilePolling, PROBE_SLEEP_WHILE_POLLING_MS) &&
-		PatchJump(&g_hook, g_game.pGetCpuFrequency, (PVOID)VfGetCpuFrequency);
+		PatchJump(&g_frequencyHook, g_game.pGetCpuFrequency, (PVOID)VfGetCpuFrequency);
 }
 
 BOOL WINAPI DllMain(HINSTANCE hInstance, DWORD reason, LPVOID pReserved) {

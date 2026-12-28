@@ -5,13 +5,13 @@
 #include "os.h"
 #include "selftest.h"
 
-// The game waits this long for the result. The test normally takes a fraction of a second.
+// The launcher waits this long for the result. The test normally takes a fraction of a second.
 #define SELFTEST_TIMEOUT_MS 5000
 
-HANDLE SelfTestStart(LPCWSTR pLauncherPath, LPCWSTR pGameDirectory) {
+DWORD SelfTestRun(LPCWSTR pLauncherPath, LPCWSTR pGameDirectory) {
 	WCHAR path[MAX_PATH];
 	if(!PathCombine(path, pGameDirectory, L"d3d9.dll") || !PathFileExists(path)) {
-		return NULL;
+		return VF_SELFTEST_SUCCESS;
 	}
 
 	WCHAR cmdLine[MAX_PATH + 32];
@@ -20,26 +20,19 @@ HANDLE SelfTestStart(LPCWSTR pLauncherPath, LPCWSTR pGameDirectory) {
 	STARTUPINFO startupInfo = { sizeof(startupInfo) };
 	PROCESS_INFORMATION process;
 	if(!CreateProcess(pLauncherPath, cmdLine, NULL, NULL, FALSE, 0, NULL, pGameDirectory, &startupInfo, &process)) {
-		return NULL;
+		return VF_SELFTEST_SUCCESS;
 	}
-	CloseHandle(process.hThread);
-	return process.hProcess;
-}
 
-DWORD SelfTestFinish(HANDLE hSelfTest) {
 	DWORD result = VF_SELFTEST_SUCCESS;
-	if(!hSelfTest) {
-		return result;
-	}
-
-	if(WaitForSingleObject(hSelfTest, SELFTEST_TIMEOUT_MS) == WAIT_OBJECT_0) {
-		GetExitCodeProcess(hSelfTest, &result);
+	if(WaitForSingleObject(process.hProcess, SELFTEST_TIMEOUT_MS) == WAIT_OBJECT_0) {
+		GetExitCodeProcess(process.hProcess, &result);
 	}
 	else {
 		// A slow driver is not a broken one
-		TerminateProcess(hSelfTest, VF_SELFTEST_SUCCESS);
+		TerminateProcess(process.hProcess, VF_SELFTEST_SUCCESS);
 	}
-	CloseHandle(hSelfTest);
+	CloseHandle(process.hProcess);
+	CloseHandle(process.hThread);
 	return result;
 }
 

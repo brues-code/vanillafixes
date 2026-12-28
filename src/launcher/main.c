@@ -14,10 +14,11 @@
 
 // VanillaFixes.exe [game.exe] [arguments for the game]
 //
-// Starts the game suspended, loads VfPatcher.dll and the DLLs in dlls_local.txt and dlls.txt into it, and lets it run. The first argument is the
-// game executable if it ends with ".exe"; otherwise WoW.exe next to the launcher. Everything else goes to the game as it is.
+// Starts the game suspended, loads VfPatcher.dll into it, and lets it run. VfPatcher.dll loads the DLLs in dlls_local.txt and
+// dlls.txt. The first argument is the game executable if it ends with ".exe"; otherwise WoW.exe next to the launcher.
+// Everything else goes to the game as it is.
 
-// How long a DLL may take to load. Security software can stall remote threads for a long time.
+// How long VfPatcher.dll may take to load. Security software can stall remote threads for a long time.
 #define LOAD_TIMEOUT_MS 30000
 
 // The timestamp counter must tick at a constant rate (CPUID 0x80000007, EDX bit 8)
@@ -35,9 +36,8 @@ static BOOL HasInvariantTSC(void) {
 	return (info[3] & (1 << 8)) != 0;
 }
 
-// Load a DLL into the suspended game. On failure the game is terminated and the message names the file.
-static BOOL InjectDLL(HANDLE hProcess, LPCWSTR pPath, LPCWSTR pAdvice) {
-	LPCWSTR pName = PathFindFileName(pPath);
+// Load VfPatcher.dll into the suspended game. If that fails, the game is terminated and a message shown.
+static BOOL InjectPatcher(HANDLE hProcess, LPCWSTR pPath) {
 	// kernel32.dll is at the same address in every 32-bit process
 	LPTHREAD_START_ROUTINE pLoadLibrary = (LPTHREAD_START_ROUTINE)GetProcAddress(GetModuleHandle(L"kernel32"), "LoadLibraryW");
 	SIZE_T size = (lstrlen(pPath) + 1) * sizeof(WCHAR);
@@ -51,8 +51,8 @@ static BOOL InjectDLL(HANDLE hProcess, LPCWSTR pPath, LPCWSTR pAdvice) {
 		LPWSTR pError = GetLastErrorMessage();
 		TerminateProcess(hProcess, 1);
 		MessageBoxF(MB_ICONERROR,
-			L"%ls could not be loaded because the game process could not be accessed: %ls\r\n"
-			L"Antivirus software can cause this.", pName, pError);
+			L"VfPatcher.dll could not be loaded because the game process could not be accessed: %ls\r\n"
+			L"Antivirus software can cause this.", pError);
 		LocalFree(pError);
 		return FALSE;
 	}
@@ -69,8 +69,9 @@ static BOOL InjectDLL(HANDLE hProcess, LPCWSTR pPath, LPCWSTR pAdvice) {
 
 	if(!hModule) {
 		TerminateProcess(hProcess, 1);
-		MessageBoxF(MB_ICONERROR, finished ? L"%ls could not be loaded.\r\n\r\n%ls" : L"%ls took too long to load.\r\n\r\n%ls",
-			pName, pAdvice);
+		MessageBoxF(MB_ICONERROR, finished ?
+			L"VfPatcher.dll could not be loaded. Make sure you have a 1.12.1 game client (build 5875)." :
+			L"VfPatcher.dll took too long to load. Antivirus software can cause this.");
 		return FALSE;
 	}
 	return TRUE;
@@ -96,44 +97,6 @@ static BOOL ConfirmList(const VF_DLL_LIST* pList) {
 	return TRUE;
 }
 
-// Start the game in its own directory with all DLLs loaded, but suspended before its first instruction
-static BOOL CreateGame(LPCWSTR pGamePath, LPWSTR pCmdLine, LPCWSTR pGameDirectory, int showWindow, LPCWSTR pPatcherPath,
-	const VF_DLL_LIST* pList, PROCESS_INFORMATION* pGame) {
-	// Shortcut settings such as "Run: Maximized" are meant for the game
-	STARTUPINFO startupInfo = { sizeof(startupInfo) };
-	startupInfo.dwFlags = STARTF_USESHOWWINDOW;
-	startupInfo.wShowWindow = (WORD)showWindow;
-
-	if(!CreateProcess(pGamePath, pCmdLine, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, pGameDirectory, &startupInfo, pGame)) {
-		LPWSTR pError = GetLastErrorMessage();
-		MessageBoxF(MB_ICONERROR,
-			L"%ls could not be started: %ls\r\n"
-			L"This can happen if compatibility mode or \"Run as administrator\" is enabled for the file.",
-			PathFindFileName(pGamePath), pError);
-		LocalFree(pError);
-		return FALSE;
-	}
-
-	// VfPatcher.dll first: it must be present while the other DLLs initialize. Then the list in order, one at a time.
-	BOOL loaded = InjectDLL(pGame->hProcess, pPatcherPath, L"Make sure you have a 1.12.1 game client (build 5875).");
-	for(int i = 0; loaded && pList && i < pList->count; i++) {
-		loaded = InjectDLL(pGame->hProcess, pList->paths[i],
-			L"The file may be damaged, made for another version of the game, or need something that is not installed, such as "
-			L"the x86 Visual C++ Redistributable. Remove it from dlls_local.txt and dlls.txt to start the game without it.");
-	}
-	return loaded;
-}
-
-// Yes: start without DXVK. No: start with it anyway. Cancel: do not start.
-static int AskAboutDXVK(DWORD result) {
-	return MessageBoxF(MB_YESNOCANCEL | MB_ICONERROR,
-		L"DXVK self-test failed: %ls (0x%lX). The game will probably crash with DXVK.\r\n\r\n"
-		L"This is usually caused by missing Vulkan 1.3 support. Updating your graphics drivers may help. The DXVK log "
-		L"\"VanillaFixes_d3d9.log\" may have more information.\r\n\r\n"
-		L"Start the game without DXVK? Yes renames d3d9.dll to d3d9.dll.disabled. No starts the game with DXVK anyway.",
-		SelfTestResultText(result), result);
-}
-
 static BOOL DisableDXVK(LPCWSTR pGameDirectory) {
 	WCHAR path[MAX_PATH];
 	WCHAR disabledPath[MAX_PATH];
@@ -146,6 +109,49 @@ static BOOL DisableDXVK(LPCWSTR pGameDirectory) {
 	MessageBoxF(MB_ICONERROR, L"d3d9.dll could not be renamed: %ls", pError);
 	LocalFree(pError);
 	return FALSE;
+}
+
+// Test DXVK and let the user decide what to do if it does not work. Returns FALSE if the game should not start.
+static BOOL CheckDXVK(LPCWSTR pLauncherPath, LPCWSTR pGameDirectory) {
+	DWORD result = SelfTestRun(pLauncherPath, pGameDirectory);
+	if(result == VF_SELFTEST_SUCCESS) {
+		return TRUE;
+	}
+
+	int button = MessageBoxF(MB_YESNOCANCEL | MB_ICONERROR,
+		L"DXVK self-test failed: %ls (0x%lX). The game will probably crash with DXVK.\r\n\r\n"
+		L"This is usually caused by missing Vulkan 1.3 support. Updating your graphics drivers may help. The DXVK log "
+		L"\"VanillaFixes_d3d9.log\" may have more information.\r\n\r\n"
+		L"Start the game without DXVK? Yes renames d3d9.dll to d3d9.dll.disabled. No starts the game with DXVK anyway.",
+		SelfTestResultText(result), result);
+	return button == IDNO || (button == IDYES && DisableDXVK(pGameDirectory));
+}
+
+// Start the game in its own directory with VfPatcher.dll loaded before its first instruction
+static BOOL StartGame(LPCWSTR pGamePath, LPWSTR pCmdLine, LPCWSTR pGameDirectory, int showWindow, LPCWSTR pPatcherPath) {
+	// Shortcut settings such as "Run: Maximized" are meant for the game
+	STARTUPINFO startupInfo = { sizeof(startupInfo) };
+	startupInfo.dwFlags = STARTF_USESHOWWINDOW;
+	startupInfo.wShowWindow = (WORD)showWindow;
+
+	PROCESS_INFORMATION game;
+	if(!CreateProcess(pGamePath, pCmdLine, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, pGameDirectory, &startupInfo, &game)) {
+		LPWSTR pError = GetLastErrorMessage();
+		MessageBoxF(MB_ICONERROR,
+			L"%ls could not be started: %ls\r\n"
+			L"This can happen if compatibility mode or \"Run as administrator\" is enabled for the file.",
+			PathFindFileName(pGamePath), pError);
+		LocalFree(pError);
+		return FALSE;
+	}
+
+	BOOL injected = InjectPatcher(game.hProcess, pPatcherPath);
+	if(injected) {
+		ResumeThread(game.hThread);
+	}
+	CloseHandle(game.hProcess);
+	CloseHandle(game.hThread);
+	return injected;
 }
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pArgs, int nCmdShow) {
@@ -220,35 +226,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pArgs, i
 	lstrcat(pCmdLine, *pGameArgs ? L"\" " : L"\"");
 	lstrcat(pCmdLine, pGameArgs);
 
-	// Test DXVK in the background while the DLLs load. The game does not run before the result is known.
-	HANDLE hSelfTest = SelfTestStart(launcherPath, gameDirectory);
-	PROCESS_INFORMATION game;
-	for(;;) {
-		if(!CreateGame(gamePath, pCmdLine, gameDirectory, nCmdShow, patcherPath, pList, &game)) {
-			return 1;
-		}
-
-		DWORD result = SelfTestFinish(hSelfTest);
-		hSelfTest = NULL;
-		int button = result == VF_SELFTEST_SUCCESS ? IDNO : AskAboutDXVK(result);
-		if(button == IDNO) {
-			break;
-		}
-
-		// A mod may have loaded d3d9.dll already, so going on without DXVK takes a new process
-		TerminateProcess(game.hProcess, 1);
-		WaitForSingleObject(game.hProcess, INFINITE);
-		CloseHandle(game.hProcess);
-		CloseHandle(game.hThread);
-		if(button != IDYES || !DisableDXVK(gameDirectory)) {
-			return 1;
-		}
-	}
-
-	ResumeThread(game.hThread);
-	CloseHandle(game.hProcess);
-	CloseHandle(game.hThread);
+	BOOL started = CheckDXVK(launcherPath, gameDirectory) &&
+		StartGame(gamePath, pCmdLine, gameDirectory, nCmdShow, patcherPath);
 	LocalFree(pCmdLine);
 	LocalFree(pList);
-	return 0;
+	return started ? 0 : 1;
 }

@@ -297,6 +297,7 @@ static void TestMods(void) {
 	NewGame();
 	Install(MOD, L"testmod.dll");
 	WriteTestFile(L"dlls_local.txt", "testmod.dll");
+	SetEnvironmentVariable(L"VF_TEST_MOD", L"1");
 
 	HANDLE hLauncher = Launch(L"");
 	Click(L"testmod.dll", IDCANCEL);
@@ -311,6 +312,16 @@ static void TestMods(void) {
 	// Accepted: no question
 	ExpectExit(Launch(L""), 0);
 	ExpectGame(L"");
+
+	// The game shows a message about a file that is not a DLL and goes on with the next one
+	WriteTestFile(L"broken.dll", "");
+	WriteTestFile(L"dlls_local.txt", "broken.dll\ntestmod.dll");
+	Accept();
+	ExpectExit(Launch(L""), 0);
+	Click(L"broken.dll could not be loaded", IDCANCEL);
+	ExpectGame(L"");
+
+	SetEnvironmentVariable(L"VF_TEST_MOD", NULL);
 	DeleteTree(g_directory);
 }
 

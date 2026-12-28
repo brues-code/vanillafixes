@@ -91,10 +91,14 @@ static BOOL Matches(const BYTE* pCode, const WORD* pSignature, int length) {
 	return TRUE;
 }
 
+static PIMAGE_NT_HEADERS Headers(PBYTE pBase) {
+	return (PIMAGE_NT_HEADERS)(pBase + ((PIMAGE_DOS_HEADER)pBase)->e_lfanew);
+}
+
 // Search the executable sections of the game for a signature. Returns NULL unless it matches exactly once.
 static PBYTE FindUnique(const WORD* pSignature, int length) {
 	PBYTE pBase = (PBYTE)GetModuleHandle(NULL);
-	PIMAGE_NT_HEADERS pHeaders = (PIMAGE_NT_HEADERS)(pBase + ((PIMAGE_DOS_HEADER)pBase)->e_lfanew);
+	PIMAGE_NT_HEADERS pHeaders = Headers(pBase);
 	PIMAGE_SECTION_HEADER pSection = IMAGE_FIRST_SECTION(pHeaders);
 	PBYTE pMatch = NULL;
 
@@ -135,6 +139,9 @@ BOOL GameResolve(VF_GAME* pGame) {
 	if(!pTimeManager || !pClockState || !pSavedTicksPerSecond || !pGetCpuFrequency || !pProbe) {
 		return FALSE;
 	}
+
+	PBYTE pBase = (PBYTE)GetModuleHandle(NULL);
+	pGame->pEntryPoint = pBase + Headers(pBase)->OptionalHeader.AddressOfEntryPoint;
 
 	pGame->pGetCpuFrequency = pGetCpuFrequency;
 	pGame->pGetCpuFrequencyTail = pGetCpuFrequency + GET_CPU_FREQUENCY_TAIL;

@@ -215,6 +215,15 @@ static void CheckOldClock(ULONGLONG frequency, HANDLE hCalibrationThread) {
 }
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pArgs, int nCmdShow) {
+	// Loaded before the game runs, but its Load function is not called yet
+	HMODULE hMod = GetModuleHandle(L"testmod.dll");
+	CHECK(!hMod == !GetEnvironmentVariable(L"VF_TEST_MOD", NULL, 0));
+	if(hMod) {
+		CHECK(*(DWORD*)GetProcAddress(hMod, "g_attachThread") == GetCurrentThreadId());
+		CHECK(*(PBYTE)GetProcAddress(hMod, "g_entryPointCode") == 0xE8);
+		CHECK(*(DWORD*)GetProcAddress(hMod, "g_loadCalls") == 0);
+	}
+
 	BYTE hookedCode[5];
 	CreateTimeManager();
 	HANDLE hCalibrationThread = CreateThread(NULL, 0, CalibrationThread, NULL, 0, NULL);
@@ -245,7 +254,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pArgs, i
 	GetEnvironmentVariable(L"VANILLAFIXES_VERSION", version, ARRAYSIZE(version));
 	CHECK(lstrcmp(version, TEXT(VF_VERSION)) == 0);
 
-	HMODULE hMod = GetModuleHandle(L"testmod.dll");
 	if(hMod) {
 		CHECK(*(DWORD*)GetProcAddress(hMod, "g_loadCalls") == 1);
 		CHECK(*(DWORD*)GetProcAddress(hMod, "g_loadThread") == GetCurrentThreadId());

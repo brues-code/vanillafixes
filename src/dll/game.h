@@ -2,9 +2,12 @@
 
 #include <windows.h>
 
-// Everything VanillaFixes needs from WoW.exe 1.12.1 (build 5875), found by signature so that patched executables work too.
-// Addresses in the comments are from the unmodified 5875 client.
+// Everything VanillaFixes needs from WoW.exe 1.12.1 (build 5875). All but the entry point is found by signature, so that
+// patched executables work too. Addresses in the comments are from the unmodified 5875 client.
 typedef struct {
+	// The first instruction the game runs (0x401000), from the header of the executable
+	PBYTE pEntryPoint;
+
 	// OsGetCpuFrequency (0x42c060): called once on the main thread, after the time manager exists. This is the hook.
 	PBYTE pGetCpuFrequency;
 	// Its tail (0x42c069): loads cpuMaxHz into edx:eax and returns

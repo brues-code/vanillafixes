@@ -16,7 +16,9 @@ if(CMAKE_GENERATOR MATCHES "Visual Studio")
 	set(CMAKE_GENERATOR_PLATFORM Win32)
 endif()
 
-project(vanillafixes VERSION 3.0.0 LANGUAGES C)
+# A release build gets the version of its git tag from CI
+set(VF_VERSION "0.0.0" CACHE STRING "Version (MAJOR.MINOR.PATCH)")
+project(vanillafixes VERSION ${VF_VERSION} LANGUAGES C)
 
 # Check for 32-bit environment
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)

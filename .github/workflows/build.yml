@@ -23,7 +23,9 @@ jobs:
         shell: cmd
         run: |
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars32.bat"
-          cmake -G Ninja -B build -DBUILD_TESTS=ON || exit /b 1
+          rem The tag v1.2.3 is version 1.2.3
+          if "%GITHUB_REF_TYPE%"=="tag" set "VERSION_ARG=-DVF_VERSION=%GITHUB_REF_NAME:~1%"
+          cmake -G Ninja -B build -DBUILD_TESTS=ON %VERSION_ARG% || exit /b 1
           cmake --build build || exit /b 1
 
       - name: Test

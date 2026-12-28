@@ -45,6 +45,6 @@ cmake -G Ninja -B build
 cmake --build build
 ```
 
-Run this in a 32-bit developer command prompt (`vcvars32.bat`). The files are written to `bin`.
+Run this in a 32-bit developer command prompt (`vcvars32.bat`). The files are written to `bin`. Their version is 0.0.0 unless you add `-DVF_VERSION=1.2.3` to the first command; releases get theirs from the git tag.
 
 To run the tests (MSVC only, no game client needed), add `-DBUILD_TESTS=ON` to the first command and run `ctest --test-dir build -j 4` after building. Message boxes open and close on their own meanwhile.

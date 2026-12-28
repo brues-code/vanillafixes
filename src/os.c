@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <aclapi.h>
 #include <mmsystem.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -91,4 +92,24 @@ void DisablePowerThrottling(void) {
 		state.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
 		pSetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &state, sizeof(state));
 	}
+}
+
+void AllowTaskbarGrouping(void) {
+	PACL pList = NULL;
+	PSECURITY_DESCRIPTOR pDescriptor = NULL;
+	if(GetSecurityInfo(GetCurrentProcess(), SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, &pList, NULL,
+		&pDescriptor) != ERROR_SUCCESS) {
+		return;
+	}
+
+	// Without a list, everything is allowed already
+	PACL pNewList = NULL;
+	EXPLICIT_ACCESS access;
+	BuildExplicitAccessWithName(&access, L"CURRENT_USER", PROCESS_QUERY_LIMITED_INFORMATION, GRANT_ACCESS, NO_INHERITANCE);
+	if(pList && SetEntriesInAcl(1, &access, pList, &pNewList) == ERROR_SUCCESS) {
+		SetSecurityInfo(GetCurrentProcess(), SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+			NULL, NULL, pNewList, NULL);
+	}
+	LocalFree(pNewList);
+	LocalFree(pDescriptor);
 }

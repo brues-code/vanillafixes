@@ -19,3 +19,7 @@ void IncreaseTimerResolution(void);
 
 // Keep Windows from slowing this process down or lowering its timer resolution while it is in the background
 void DisablePowerThrottling(void);
+
+// Let the taskbar see which program and shortcut the windows of this process belong to. Without this right, which the game
+// does not know about, it gives every client a button of its own.
+void AllowTaskbarGrouping(void);

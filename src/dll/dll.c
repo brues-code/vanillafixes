@@ -215,6 +215,8 @@ static USED_BY_ASM PBYTE VfMain(void) {
 		StopCalibrationThread();
 	}
 	UnpatchAll();
+	// The game has set its access list by now, and has not opened a window yet
+	AllowTaskbarGrouping();
 	if(!switched) {
 		MessageBoxF(MB_ICONWARNING,
 			L"Your processor's timestamp counter does not run at a constant rate, so the game will use its normal clock and may "

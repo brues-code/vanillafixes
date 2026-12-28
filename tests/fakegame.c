@@ -3,6 +3,7 @@
 
 #include <windows.h>
 #include <shlwapi.h>
+#include <aclapi.h>
 #include <intrin.h>
 #include <stdio.h>
 
@@ -174,6 +175,26 @@ __declspec(naked) static void ProbeProcessors(void) {
 	}
 }
 
+// 0x42a1c0: the user may terminate, query and wait for the process, but not with a right that is newer than the game
+static void SetAccessList(void) {
+	PACL pList = NULL;
+	EXPLICIT_ACCESS access;
+	BuildExplicitAccessWithName(&access, L"CURRENT_USER", 0x100701, GRANT_ACCESS, NO_INHERITANCE);
+	SetEntriesInAcl(1, &access, NULL, &pList);
+	SetSecurityInfo(GetCurrentProcess(), SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+		NULL, NULL, pList, NULL);
+	LocalFree(pList);
+}
+
+static BOOL CanOpenProcess(DWORD access) {
+	HANDLE hProcess = OpenProcess(access, FALSE, GetCurrentProcessId());
+	if(!hProcess) {
+		return FALSE;
+	}
+	CloseHandle(hProcess);
+	return TRUE;
+}
+
 static double Clock(void) {
 	return (g_clockMode ? (double)(LONGLONG)__rdtsc() : (double)GetTickCount()) * g_clockScale + g_clockOffset;
 }
@@ -224,6 +245,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pArgs, i
 		CHECK(*(DWORD*)GetProcAddress(hMod, "g_loadCalls") == 0);
 	}
 
+	SetAccessList();
+	CHECK(!CanOpenProcess(PROCESS_QUERY_LIMITED_INFORMATION));
+
 	BYTE hookedCode[5];
 	CreateTimeManager();
 	HANDLE hCalibrationThread = CreateThread(NULL, 0, CalibrationThread, NULL, 0, NULL);
@@ -238,6 +262,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pArgs, i
 	for(int i = 0; i < PROCESSORS; i++) {
 		CHECK(g_apicIds[i] == i);
 	}
+
+	// The taskbar can identify the game. The rest of the access list is as before.
+	CHECK(CanOpenProcess(PROCESS_QUERY_LIMITED_INFORMATION));
+	CHECK(CanOpenProcess(PROCESS_TERMINATE));
+	CHECK(!CanOpenProcess(PROCESS_VM_READ));
 
 	// The probe has its original sleeps again
 	ProbeProcessors();

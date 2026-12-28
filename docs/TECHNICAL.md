@@ -33,7 +33,7 @@ The game creates the time manager in `ClientMain` (0x402160). Later, `DetectHard
 1. Calibrates and writes rate, scale, offset and mode 1. The offset is chosen so the clock continues from the current `GetTickCount`.
 2. Writes the rate to 0x884058, which the calibration thread saves to `Internal\CpuTicksPerSecond` on exit, and to 0x884c70, which `OsGetCpuFrequency` returns. The game only compares that with 1500 MHz to pick a sound buffer size.
 3. Signals the manager's stop event (a manual-reset `HANDLE` at +0x14). The calibration thread exits its wait, frees the time manager, closes its handles and saves the rate: the game's own shutdown path, run early. Nothing of VanillaFixes runs on that thread.
-4. Restores the original bytes of the hook and the probe.
+4. Restores the original bytes of the hook and the probe. Adds `PROCESS_QUERY_LIMITED_INFORMATION` for the user to the access list of the process. `WinMain` has replaced that list (0x42a1c0) with one that lacks this right, which came with Windows Vista. The taskbar needs it to group windows by program or shortcut.
 5. Calls `Load` in each mod, in the order of the lists.
 6. Jumps to `FreeLibrary` with a return address inside the original `OsGetCpuFrequency`, at the instruction that loads 0x884c70 and returns. The DLL cannot be unloaded from code that lives in it, so this is the last instruction it executes.
 

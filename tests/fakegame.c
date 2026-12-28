@@ -259,6 +259,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pArgs, i
 		CHECK(*(DWORD*)GetProcAddress(hMod, "g_loadThread") == GetCurrentThreadId());
 	}
 
+	WCHAR shortcut[MAX_PATH] = L"";
+	GetEnvironmentVariable(L"VF_TEST_SHORTCUT", shortcut, ARRAYSIZE(shortcut));
+	STARTUPINFO startupInfo;
+	GetStartupInfo(&startupInfo);
+	CHECK(!(startupInfo.dwFlags & STARTF_TITLEISLINKNAME) == !*shortcut);
+	if(*shortcut) {
+		CHECK(lstrcmp(startupInfo.lpTitle, shortcut) == 0);
+	}
+
 	// Appears complete or not at all
 	FILE* pFile = _wfopen(L"result.tmp", L"wb");
 	fprintf(pFile, "%s%s%ls", g_result, *g_result ? "" : "OK\n", PathGetArgs(GetCommandLine()));

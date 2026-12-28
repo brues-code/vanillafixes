@@ -187,7 +187,8 @@ static void TestCalibration(void) {
 
 // ---- Launcher and DLL
 
-static HANDLE Launch(LPCWSTR pArgs) {
+// pShortcut is the .lnk file that Windows would name as the origin, or NULL
+static HANDLE LaunchFrom(LPWSTR pShortcut, LPCWSTR pArgs) {
 	int size = lstrlen(pArgs) + MAX_PATH + 8;
 	LPWSTR pCmdLine = malloc(size * sizeof(WCHAR));
 	swprintf(pCmdLine, size, L"\"%ls\" %ls", InDirectory(L"VanillaFixes.exe"), pArgs);
@@ -196,12 +197,18 @@ static HANDLE Launch(LPCWSTR pArgs) {
 	WCHAR windows[MAX_PATH];
 	GetWindowsDirectory(windows, MAX_PATH);
 	STARTUPINFO startupInfo = { sizeof(startupInfo) };
+	startupInfo.dwFlags = pShortcut ? STARTF_TITLEISLINKNAME : 0;
+	startupInfo.lpTitle = pShortcut;
 	PROCESS_INFORMATION process = {0};
 	// As if started from Explorer. Whatever runs the tests may have turned off the error messages of Windows, which is inherited.
 	CHECK(CreateProcess(NULL, pCmdLine, NULL, NULL, FALSE, CREATE_DEFAULT_ERROR_MODE, NULL, windows, &startupInfo, &process));
 	CloseHandle(process.hThread);
 	free(pCmdLine);
 	return process.hProcess;
+}
+
+static HANDLE Launch(LPCWSTR pArgs) {
+	return LaunchFrom(NULL, pArgs);
 }
 
 static void ExpectExit(HANDLE hLauncher, DWORD expected) {
@@ -291,6 +298,11 @@ static void TestLaunch(void) {
 	NewGame();
 	ExpectExit(Launch(L""), 0);
 	ExpectGame(L"");
+
+	SetEnvironmentVariable(L"VF_TEST_SHORTCUT", L"C:\\Some where\\Play.lnk");
+	ExpectExit(LaunchFrom(L"C:\\Some where\\Play.lnk", L"-console"), 0);
+	ExpectGame(L"-console");
+	SetEnvironmentVariable(L"VF_TEST_SHORTCUT", NULL);
 
 	// Another executable, with arguments longer than wsprintf can handle
 	CopyFile(InDirectory(L"WoW.exe"), InDirectory(L"WoW tweaked.exe"), FALSE);

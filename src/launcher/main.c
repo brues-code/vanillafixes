@@ -102,6 +102,14 @@ static BOOL StartGame(LPCWSTR pGamePath, LPWSTR pCmdLine, LPCWSTR pGameDirectory
 	startupInfo.dwFlags = STARTF_USESHOWWINDOW;
 	startupInfo.wShowWindow = (WORD)showWindow;
 
+	// So is the shortcut itself: the taskbar shows the game on the button of the shortcut it was started from
+	STARTUPINFO launcherInfo;
+	GetStartupInfo(&launcherInfo);
+	if(launcherInfo.dwFlags & STARTF_TITLEISLINKNAME) {
+		startupInfo.dwFlags |= STARTF_TITLEISLINKNAME;
+		startupInfo.lpTitle = launcherInfo.lpTitle;
+	}
+
 	PROCESS_INFORMATION game;
 	if(!CreateProcess(pGamePath, pCmdLine, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, pGameDirectory, &startupInfo, &game)) {
 		LPWSTR pError = GetLastErrorMessage();

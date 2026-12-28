@@ -61,7 +61,7 @@ Not tested: Windows 10 and older, Wine, MinGW builds, clients other than 5875.
 
 ## Launcher
 
-`VanillaFixes.exe [game.exe] [arguments]`. Creates the game suspended, in its own directory, loads `VfPatcher.dll` with `CreateRemoteThread` and `LoadLibraryW`, waiting up to 30 seconds, then resumes the game. It injects nothing else: `VfPatcher.dll` loads the mods from inside the game.
+`VanillaFixes.exe [game.exe] [arguments]`. Creates the game suspended, in its own directory, loads `VfPatcher.dll` with `CreateRemoteThread` and `LoadLibraryW`, waiting up to 30 seconds, then resumes the game. It injects nothing else: `VfPatcher.dll` loads the mods from inside the game. If a shortcut started the launcher, its path is passed on to the game (`STARTF_TITLEISLINKNAME`), so that the taskbar shows the game on the button of a pinned shortcut.
 
 The lists are read by the launcher, which asks whether the files may be loaded, and by the DLL, which loads them; both use `src/loader.c`. The accepted list is saved as `dlls.txt.cache`.
 

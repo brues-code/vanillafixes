@@ -197,7 +197,8 @@ static HANDLE Launch(LPCWSTR pArgs) {
 	GetWindowsDirectory(windows, MAX_PATH);
 	STARTUPINFO startupInfo = { sizeof(startupInfo) };
 	PROCESS_INFORMATION process = {0};
-	CHECK(CreateProcess(NULL, pCmdLine, NULL, NULL, FALSE, 0, NULL, windows, &startupInfo, &process));
+	// As if started from Explorer. Whatever runs the tests may have turned off the error messages of Windows, which is inherited.
+	CHECK(CreateProcess(NULL, pCmdLine, NULL, NULL, FALSE, CREATE_DEFAULT_ERROR_MODE, NULL, windows, &startupInfo, &process));
 	CloseHandle(process.hThread);
 	free(pCmdLine);
 	return process.hProcess;

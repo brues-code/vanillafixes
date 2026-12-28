@@ -141,6 +141,9 @@ static USED_BY_ASM void LoadMods(void) {
 	PathRemoveFileSpec(directory);
 
 	g_pMods = LoaderReadList(directory);
+	// Without this, Windows shows its own message about a damaged file or a missing dependency before ours
+	DWORD errorMode;
+	SetThreadErrorMode(SEM_FAILCRITICALERRORS, &errorMode);
 	for(int i = 0; g_pMods && i < g_pMods->count; i++) {
 		if(!LoadLibrary(g_pMods->paths[i])) {
 			LPWSTR pError = GetLastErrorMessage();
@@ -151,6 +154,7 @@ static USED_BY_ASM void LoadMods(void) {
 			LocalFree(pError);
 		}
 	}
+	SetThreadErrorMode(errorMode, NULL);
 }
 
 // Replaces the first instruction of the game. The game must find the registers and the stack as Windows set them up.

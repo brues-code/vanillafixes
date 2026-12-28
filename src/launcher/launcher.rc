@@ -1,1 +1,6 @@
+#define VF_FILE_NAME "VanillaFixes.exe"
+#define VF_FILE_DESCRIPTION "VanillaFixes launcher"
+#define VF_FILE_TYPE VFT_APP
+#include "version.rc"
+
 IDI_VANILLAFIXES ICON "vanillafixes.ico"

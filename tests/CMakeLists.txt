@@ -2,7 +2,7 @@ if(NOT MSVC)
 	message(FATAL_ERROR "The tests need MSVC: the fake game is written in its inline assembly.")
 endif()
 
-add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS "VF_VERSION=\"${PROJECT_VERSION}\"")
+add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
 include_directories("${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/src/dll")
 link_libraries(shlwapi winmm user32)

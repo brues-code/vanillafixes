@@ -26,6 +26,12 @@ if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
 	)
 endif()
 
+add_compile_definitions(
+	"VF_VERSION=\"${PROJECT_VERSION}\""
+	VF_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
+	VF_VERSION_MINOR=${PROJECT_VERSION_MINOR}
+	VF_VERSION_PATCH=${PROJECT_VERSION_PATCH})
+
 option(BUILD_DLL "Build the DLL (VfPatcher.dll)" ON)
 option(BUILD_LAUNCHER "Build the launcher (VanillaFixes.exe)" ON)
 option(BUILD_TESTS "Build the tests (MSVC only)" OFF)

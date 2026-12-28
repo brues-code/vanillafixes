@@ -1,0 +1,4 @@
+#define VF_FILE_NAME "VfPatcher.dll"
+#define VF_FILE_DESCRIPTION "VanillaFixes patcher"
+#define VF_FILE_TYPE VFT_DLL
+#include "version.rc"

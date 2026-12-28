@@ -1,0 +1,28 @@
+// Included by the .rc file of each target, which defines VF_FILE_NAME, VF_FILE_DESCRIPTION and VF_FILE_TYPE.
+// The version is the one of the CMake project.
+#include <winver.h>
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION VF_VERSION_MAJOR,VF_VERSION_MINOR,VF_VERSION_PATCH,0
+PRODUCTVERSION VF_VERSION_MAJOR,VF_VERSION_MINOR,VF_VERSION_PATCH,0
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VF_FILE_TYPE
+BEGIN
+	BLOCK "StringFileInfo"
+	BEGIN
+		BLOCK "040904b0"
+		BEGIN
+			VALUE "FileDescription", VF_FILE_DESCRIPTION
+			VALUE "FileVersion", VF_VERSION
+			VALUE "InternalName", VF_FILE_NAME
+			VALUE "OriginalFilename", VF_FILE_NAME
+			VALUE "ProductName", "VanillaFixes"
+			VALUE "ProductVersion", VF_VERSION
+		END
+	END
+	BLOCK "VarFileInfo"
+	BEGIN
+		VALUE "Translation", 0x409, 1200
+	END
+END

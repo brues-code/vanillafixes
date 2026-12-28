@@ -11,11 +11,6 @@ else()
 	message(STATUS "Build type is set to '${CMAKE_BUILD_TYPE}'.")
 endif()
 
-# Set 32-bit platform for Visual Studio generator
-if(CMAKE_GENERATOR MATCHES "Visual Studio")
-	set(CMAKE_GENERATOR_PLATFORM Win32)
-endif()
-
 # A release build gets the version of its git tag from CI
 set(VF_VERSION "0.0.0" CACHE STRING "Version (MAJOR.MINOR.PATCH)")
 project(vanillafixes VERSION ${VF_VERSION} LANGUAGES C)
@@ -24,7 +19,7 @@ project(vanillafixes VERSION ${VF_VERSION} LANGUAGES C)
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
 	message(
 		FATAL_ERROR
-		"A 32-bit environment is required to compile VanillaFixes. Launch CMake with the x86 VS Native Tools command prompt."
+		"A 32-bit environment is required to compile VanillaFixes. Add -A Win32 for Visual Studio, or run CMake in the x86 Native Tools command prompt for Ninja."
 	)
 endif()
 

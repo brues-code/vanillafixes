@@ -175,24 +175,36 @@ __declspec(naked) static void ProbeProcessors(void) {
 	}
 }
 
-// 0x42a1c0: the user may terminate, query and wait for the process, but not with a right that is newer than the game
+// The user may terminate, query and wait for the process, but not with a right that is newer than the game
+#define GAME_RIGHTS 0x100701
+
+// 0x42a1c0
 static void SetAccessList(void) {
 	PACL pList = NULL;
 	EXPLICIT_ACCESS access;
-	BuildExplicitAccessWithName(&access, L"CURRENT_USER", 0x100701, GRANT_ACCESS, NO_INHERITANCE);
+	BuildExplicitAccessWithName(&access, L"CURRENT_USER", GAME_RIGHTS, GRANT_ACCESS, NO_INHERITANCE);
 	SetEntriesInAcl(1, &access, NULL, &pList);
 	SetSecurityInfo(GetCurrentProcess(), SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
 		NULL, NULL, pList, NULL);
 	LocalFree(pList);
 }
 
-static BOOL CanOpenProcess(DWORD access) {
-	HANDLE hProcess = OpenProcess(access, FALSE, GetCurrentProcessId());
-	if(!hProcess) {
-		return FALSE;
+// The rights in the access list. Opening the process would not tell: the debug privilege of an administrator bypasses the list.
+static DWORD ListedRights(void) {
+	PACL pList = NULL;
+	PSECURITY_DESCRIPTOR pDescriptor = NULL;
+	GetSecurityInfo(GetCurrentProcess(), SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, &pList, NULL, &pDescriptor);
+
+	ULONG count = 0;
+	PEXPLICIT_ACCESS pEntries = NULL;
+	GetExplicitEntriesFromAcl(pList, &count, &pEntries);
+	DWORD rights = 0;
+	for(ULONG i = 0; i < count; i++) {
+		rights |= pEntries[i].grfAccessPermissions;
 	}
-	CloseHandle(hProcess);
-	return TRUE;
+	LocalFree(pEntries);
+	LocalFree(pDescriptor);
+	return rights;
 }
 
 static double Clock(void) {
@@ -246,7 +258,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pArgs, i
 	}
 
 	SetAccessList();
-	CHECK(!CanOpenProcess(PROCESS_QUERY_LIMITED_INFORMATION));
+	CHECK(ListedRights() == GAME_RIGHTS);
 
 	BYTE hookedCode[5];
 	CreateTimeManager();
@@ -264,9 +276,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pArgs, i
 	}
 
 	// The taskbar can identify the game. The rest of the access list is as before.
-	CHECK(CanOpenProcess(PROCESS_QUERY_LIMITED_INFORMATION));
-	CHECK(CanOpenProcess(PROCESS_TERMINATE));
-	CHECK(!CanOpenProcess(PROCESS_VM_READ));
+	CHECK(ListedRights() == (GAME_RIGHTS | PROCESS_QUERY_LIMITED_INFORMATION));
 
 	// The probe has its original sleeps again
 	ProbeProcessors();
